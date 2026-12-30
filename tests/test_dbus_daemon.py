@@ -39,9 +39,21 @@ def session_bus_address() -> Iterator[str]:
 class FakeDictationService:
     def __init__(self) -> None:
         self.toggle_count = 0
+        self.quit_count = 0
 
     async def toggle(self) -> None:
         self.toggle_count += 1
+
+    async def quit(self) -> None:
+        self.quit_count += 1
+
+
+async def _wait_for_toggle_count(service: FakeDictationService, expected: int) -> None:
+    for _ in range(50):
+        if service.toggle_count == expected:
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"toggle_count 期望 {expected}，实际 {service.toggle_count}")
 
 
 def test_send_toggle_calls_daemon_toggle_method_on_session_bus(session_bus_address: str) -> None:
@@ -53,6 +65,7 @@ def test_send_toggle_calls_daemon_toggle_method_on_session_bus(session_bus_addre
         await bus.request_name(DBUS_SERVICE_NAME)
         try:
             await send_toggle(bus_address=session_bus_address)
+            await _wait_for_toggle_count(service, 1)
         finally:
             bus.disconnect()  # type: ignore[no-untyped-call]
 
@@ -83,6 +96,7 @@ def test_run_daemon_serves_toggle_until_stop_event(session_bus_address: str) -> 
                     await asyncio.sleep(0.02)
             else:
                 raise AssertionError("daemon 未在 session bus 上注册")
+            await _wait_for_toggle_count(service, 1)
             stop_event.set()
             await asyncio.wait_for(daemon_task, timeout=5)
         finally:
@@ -93,6 +107,7 @@ def test_run_daemon_serves_toggle_until_stop_event(session_bus_address: str) -> 
     asyncio.run(scenario())
 
     assert service.toggle_count == 1
+    assert service.quit_count == 1
 
 
 def test_interface_name_and_path_are_exposed(session_bus_address: str) -> None:

@@ -30,7 +30,7 @@ class FunASRTranscriber:
 
 def _extract_text(result: object) -> str:
     if isinstance(result, str):
-        return result
+        return _postprocess_text(result)
     if not isinstance(result, list):
         return ""
     texts: list[str] = []
@@ -39,4 +39,18 @@ def _extract_text(result: object) -> str:
             text = item.get("text")
             if isinstance(text, str):
                 texts.append(text)
-    return "".join(texts)
+    return _postprocess_text("".join(texts))
+
+
+def _postprocess_text(text: str) -> str:
+    if "<|nospeech|>" in text:
+        return ""
+    if "<|" not in text:
+        return text
+    try:
+        from funasr.utils.postprocess_utils import (  # type: ignore[import-untyped]
+            rich_transcription_postprocess,
+        )
+    except Exception:
+        return text
+    return str(rich_transcription_postprocess(text))

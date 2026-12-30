@@ -11,13 +11,20 @@ def _state(service: DictationService) -> DictationState:
 
 class FakeRecorder:
     def __init__(
-        self, utterance: Utterance | None = None, *, start_error: Exception | None = None
+        self,
+        utterance: Utterance | None = None,
+        *,
+        start_error: Exception | None = None,
+        stop_release: threading.Event | None = None,
     ) -> None:
         self.utterance = utterance
         self.start_error = start_error
         self.start_count = 0
         self.stop_count = 0
         self.cancel_count = 0
+        self.stop_started = threading.Event()
+        self.stop_release = stop_release or threading.Event()
+        self.stop_release.set()
 
     def start(self) -> None:
         self.start_count += 1
@@ -26,6 +33,8 @@ class FakeRecorder:
 
     def stop(self) -> Utterance:
         self.stop_count += 1
+        self.stop_started.set()
+        self.stop_release.wait(timeout=5)
         assert self.utterance is not None
         return self.utterance
 
@@ -199,6 +208,65 @@ def test_recorder_start_failure_stays_idle(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
     assert _state(service) is DictationState.IDLE
+
+
+def test_quit_while_recording_cancels_recorder_and_returns_idle(tmp_path: Path) -> None:
+    recorder = FakeRecorder(_utterance(tmp_path))
+    service = DictationService(recorder, FakeTranscriber(), FakeClipboard())
+
+    async def scenario() -> None:
+        await service.toggle()
+        await service.quit()
+
+    asyncio.run(scenario())
+
+    assert recorder.cancel_count == 1
+    assert _state(service) is DictationState.IDLE
+
+
+def test_quit_while_transcribing_discards_transcript_and_cleans_up(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    transcriber = FakeTranscriber("你好")
+    transcriber.release.clear()
+    clipboard = FakeClipboard()
+    service = DictationService(FakeRecorder(utterance), transcriber, clipboard)
+
+    async def scenario() -> None:
+        await service.toggle()
+        await service.toggle()
+        await asyncio.to_thread(transcriber.started.wait, 5)
+        await service.quit()
+        transcriber.release.set()
+        await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
+
+    assert clipboard.writes == []
+    assert _state(service) is DictationState.IDLE
+    assert not utterance.audio_path.exists()
+
+
+def test_quit_while_stopping_recording_cleans_up_utterance(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    stop_release = threading.Event()
+    recorder = FakeRecorder(utterance, stop_release=stop_release)
+    clipboard = FakeClipboard()
+    service = DictationService(recorder, FakeTranscriber("你好"), clipboard)
+
+    async def scenario() -> None:
+        await service.toggle()
+        await service.toggle()
+        await asyncio.to_thread(recorder.stop_started.wait, 5)
+        quit_task = asyncio.create_task(service.quit())
+        await asyncio.sleep(0.01)
+        stop_release.set()
+        await quit_task
+
+    asyncio.run(scenario())
+
+    assert clipboard.writes == []
+    assert _state(service) is DictationState.IDLE
+    assert not utterance.audio_path.exists()
 
 
 def test_consecutive_sessions_each_write_clipboard(tmp_path: Path) -> None:

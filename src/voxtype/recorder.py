@@ -47,7 +47,7 @@ class PwRecordRecorder:
         self._process = None
         self._audio_path = None
         try:
-            stderr = self._stop_process(process)
+            stderr = self._finish_process(process, interrupt=True)
             if process.returncode not in (0, -signal.SIGINT, -signal.SIGTERM):
                 detail = stderr.strip() or f"退出码 {process.returncode}"
                 raise RuntimeError(f"pw-record 录音失败：{detail}")
@@ -62,7 +62,7 @@ class PwRecordRecorder:
         self._process = None
         self._audio_path = None
         if process is not None:
-            self._terminate_process(process)
+            self._finish_process(process, interrupt=False)
         if audio_path is not None:
             audio_path.unlink(missing_ok=True)
 
@@ -81,24 +81,19 @@ class PwRecordRecorder:
         command.append(str(audio_path))
         return command
 
-    def _stop_process(self, process: subprocess.Popen[str]) -> str:
+    def _finish_process(self, process: subprocess.Popen[str], *, interrupt: bool) -> str:
         if process.poll() is None:
-            process.send_signal(signal.SIGINT)
+            if interrupt:
+                process.send_signal(signal.SIGINT)
+            else:
+                process.terminate()
+        timeout = 5 if interrupt else 2
         try:
-            _, stderr = process.communicate(timeout=5)
+            _, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             process.kill()
             _, stderr = process.communicate()
         return stderr or ""
-
-    def _terminate_process(self, process: subprocess.Popen[str]) -> None:
-        if process.poll() is None:
-            process.terminate()
-        try:
-            process.communicate(timeout=2)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.communicate()
 
     def _analyze_audio(self, audio_path: Path) -> Utterance:
         try:
@@ -108,7 +103,7 @@ class PwRecordRecorder:
                 frame_count = wav_file.getnframes()
                 frames = wav_file.readframes(frame_count)
         except (OSError, wave.Error, EOFError) as exc:
-            raise RuntimeError(f"无法读取录音文件：{exc}") from exc
+            raise RuntimeError(f"无法读取语音片段：{exc}") from exc
         duration = frame_count / sample_rate if sample_rate else 0.0
         return Utterance(
             audio_path=audio_path,

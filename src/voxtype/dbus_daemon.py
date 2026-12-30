@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import signal
 from typing import Protocol
 
@@ -6,6 +7,8 @@ from dbus_next.aio.message_bus import MessageBus
 from dbus_next.constants import MessageType
 from dbus_next.message import Message
 from dbus_next.service import ServiceInterface, method
+
+logger = logging.getLogger(__name__)
 
 DBUS_SERVICE_NAME = "io.github.codyhodev.Voxtype"
 DBUS_OBJECT_PATH = "/io/github/codyhodev/Voxtype"
@@ -16,14 +19,27 @@ class ToggleTarget(Protocol):
     async def toggle(self) -> None: ...
 
 
+class DaemonTarget(ToggleTarget, Protocol):
+    async def quit(self) -> None: ...
+
+
 class VoxtypeInterface(ServiceInterface):
     def __init__(self, service: ToggleTarget) -> None:
         super().__init__(DBUS_INTERFACE)
         self._service = service
+        self._toggle_tasks: set[asyncio.Task[None]] = set()
 
     @method()  # type: ignore[untyped-decorator]
     async def Toggle(self) -> None:
-        await self._service.toggle()
+        task = asyncio.create_task(self._run_toggle())
+        self._toggle_tasks.add(task)
+        task.add_done_callback(self._toggle_tasks.discard)
+
+    async def _run_toggle(self) -> None:
+        try:
+            await self._service.toggle()
+        except Exception:
+            logger.exception("处理 Toggle 调用失败")
 
 
 async def start_daemon_bus(service: ToggleTarget, *, bus_address: str | None = None) -> MessageBus:
@@ -54,7 +70,7 @@ async def send_toggle(*, bus_address: str | None = None) -> None:
 
 
 async def run_daemon(
-    service: ToggleTarget,
+    service: DaemonTarget,
     *,
     bus_address: str | None = None,
     stop_event: asyncio.Event | None = None,
@@ -82,6 +98,10 @@ async def run_daemon(
     finally:
         for sig in registered_signals:
             loop.remove_signal_handler(sig)
+        try:
+            await service.quit()
+        except Exception:
+            logger.exception("关闭听写服务失败")
         bus.disconnect()  # type: ignore[no-untyped-call]
 
 

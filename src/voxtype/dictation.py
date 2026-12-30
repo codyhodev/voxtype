@@ -76,10 +76,37 @@ class DictationService:
             await task
         self._session_task = None
 
+    async def quit(self) -> None:
+        if self._state is DictationState.RECORDING:
+            try:
+                await asyncio.to_thread(self._recorder.cancel)
+            except Exception:
+                logger.exception("取消录音失败")
+            self._state = DictationState.IDLE
+        elif self._state is DictationState.TRANSCRIBING:
+            task = self._session_task
+            if task is not None:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            self._state = DictationState.IDLE
+            self._session_task = None
+
     async def _finish_session(self) -> None:
         utterance: Utterance | None = None
+        stop_future = asyncio.ensure_future(asyncio.to_thread(self._recorder.stop))
         try:
-            utterance = await asyncio.to_thread(self._recorder.stop)
+            try:
+                utterance = await asyncio.shield(stop_future)
+            except asyncio.CancelledError:
+                if not stop_future.cancelled():
+                    try:
+                        utterance = await stop_future
+                    except Exception:
+                        logger.exception("停止录音失败")
+                raise
             if utterance.duration_seconds < MIN_UTTERANCE_DURATION_SECONDS or utterance.is_silent:
                 return
             text = await asyncio.to_thread(self._transcriber.transcribe, utterance.audio_path)
