@@ -1,10 +1,12 @@
 from pathlib import Path
 
+import pytest
+
 from voxtype.config import Config, default_config_path, load_config, write_default_config_if_missing
 
 
 def test_default_config_path_uses_xdg_config_home(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
 
@@ -12,7 +14,7 @@ def test_default_config_path_uses_xdg_config_home(
 
 
 def test_default_config_path_falls_back_to_home_config(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))

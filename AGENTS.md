@@ -9,11 +9,7 @@
 
 ## 当前状态
 
-- 项目由 `uv` 管理，源码位于 `src/voxtype/`，测试位于 `tests/`。
-- 已实现 YAML 配置加载与 `voxtype init` 的默认配置生成；`daemon` 与 `toggle` 是占位子命令，尚未实现实际功能。
-- 依赖：运行时使用 PyYAML；开发依赖包含 pytest。
-- 常用命令：`uv run pytest`、`uv run voxtype --help`、`uv run voxtype init`。
-- 尚未配置 lint、typecheck 或 CI。
+- 实现进度、常用运行命令与开发检查命令以 `README.md` 为唯一事实来源。
 
 ## Agent skills
 

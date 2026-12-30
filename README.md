@@ -7,7 +7,7 @@ Linux Wayland 下的本地语音输入助手。
 - 项目由 [`uv`](https://docs.astral.sh/uv/) 管理，提供可执行的 `voxtype` 命令。
 - 已提供 `init`、`daemon`、`toggle` 三个子命令入口；当前已实现 `voxtype init` 的配置生成，以及 YAML 配置加载。`daemon` 与 `toggle` 仍为占位入口，将在后续版本实现。
 - 根据 ADR 0001，`init` 还将在后续迭代承担模型下载与系统依赖检查。
-- 测试通过 `uv run pytest` 运行。
+- 已配置 ruff、mypy 与 GitHub Actions CI 检查。
 
 ## 环境要求
 
@@ -32,11 +32,18 @@ uv run voxtype init
 
 `init` 在配置文件不存在时创建默认 YAML 配置；如果配置文件已存在，则保持原文件内容不变，不会覆盖你的自定义设置。
 
-运行测试：
+## 开发检查
+
+提交前运行以下检查：
 
 ```bash
+uv run ruff check
+uv run ruff format --check
+uv run mypy src tests
 uv run pytest
 ```
+
+CI 会在推送到 `main` 与创建 pull request 时运行相同检查。
 
 ## 配置
 

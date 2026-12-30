@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 import yaml
 
 from voxtype.cli import build_parser, main
@@ -13,7 +14,7 @@ def test_cli_exposes_init_daemon_and_toggle_commands() -> None:
     assert "toggle" in help_text
 
 
-def test_init_creates_default_config(tmp_path: Path, monkeypatch) -> None:
+def test_init_creates_default_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config_home = tmp_path / "config"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
 
@@ -32,7 +33,7 @@ def test_init_creates_default_config(tmp_path: Path, monkeypatch) -> None:
     }
 
 
-def test_init_preserves_existing_config(tmp_path: Path, monkeypatch) -> None:
+def test_init_preserves_existing_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config_home = tmp_path / "config"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
     config_path = config_home / "voxtype" / "config.yaml"
