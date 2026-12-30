@@ -1,0 +1,93 @@
+import asyncio
+import signal
+from typing import Protocol
+
+from dbus_next.aio.message_bus import MessageBus
+from dbus_next.constants import MessageType
+from dbus_next.message import Message
+from dbus_next.service import ServiceInterface, method
+
+DBUS_SERVICE_NAME = "io.github.codyhodev.Voxtype"
+DBUS_OBJECT_PATH = "/io/github/codyhodev/Voxtype"
+DBUS_INTERFACE = "io.github.codyhodev.Voxtype"
+
+
+class ToggleTarget(Protocol):
+    async def toggle(self) -> None: ...
+
+
+class VoxtypeInterface(ServiceInterface):
+    def __init__(self, service: ToggleTarget) -> None:
+        super().__init__(DBUS_INTERFACE)
+        self._service = service
+
+    @method()  # type: ignore[untyped-decorator]
+    async def Toggle(self) -> None:
+        await self._service.toggle()
+
+
+async def start_daemon_bus(service: ToggleTarget, *, bus_address: str | None = None) -> MessageBus:
+    bus = await _connect(bus_address)
+    bus.export(DBUS_OBJECT_PATH, VoxtypeInterface(service))
+    await bus.request_name(DBUS_SERVICE_NAME)
+    return bus
+
+
+async def send_toggle(*, bus_address: str | None = None) -> None:
+    bus = await _connect(bus_address)
+    try:
+        reply = await bus.call(
+            Message(
+                destination=DBUS_SERVICE_NAME,
+                path=DBUS_OBJECT_PATH,
+                interface=DBUS_INTERFACE,
+                member="Toggle",
+            )
+        )
+    finally:
+        bus.disconnect()  # type: ignore[no-untyped-call]
+    if reply is None:
+        raise RuntimeError("voxtype daemon 未响应 Toggle 调用")
+    if reply.message_type is not MessageType.METHOD_RETURN:
+        detail = reply.error_name or "未知错误"
+        raise RuntimeError(f"无法调用 voxtype daemon 的 Toggle 方法：{detail}")
+
+
+async def run_daemon(
+    service: ToggleTarget,
+    *,
+    bus_address: str | None = None,
+    stop_event: asyncio.Event | None = None,
+) -> None:
+    bus = await start_daemon_bus(service, bus_address=bus_address)
+    stop = stop_event or asyncio.Event()
+    loop = asyncio.get_running_loop()
+    registered_signals: list[signal.Signals] = []
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except (NotImplementedError, RuntimeError):
+            continue
+        registered_signals.append(sig)
+
+    stop_task = asyncio.create_task(stop.wait())
+    disconnect_task = asyncio.create_task(bus.wait_for_disconnect())  # type: ignore[no-untyped-call]
+    try:
+        _, pending = await asyncio.wait(
+            {stop_task, disconnect_task}, return_when=asyncio.FIRST_COMPLETED
+        )
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+    finally:
+        for sig in registered_signals:
+            loop.remove_signal_handler(sig)
+        bus.disconnect()  # type: ignore[no-untyped-call]
+
+
+async def _connect(bus_address: str | None) -> MessageBus:
+    if bus_address is None:
+        bus = MessageBus()
+    else:
+        bus = MessageBus(bus_address=bus_address)
+    return await bus.connect()

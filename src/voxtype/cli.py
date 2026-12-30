@@ -1,20 +1,66 @@
 import argparse
+import asyncio
 import sys
 from collections.abc import Callable, Sequence
 from functools import partial
 from typing import cast
 
-from voxtype.config import load_config, write_default_config_if_missing
+from voxtype.clipboard import WlClipboard
+from voxtype.config import Config, load_config, write_default_config_if_missing
+from voxtype.dbus_daemon import run_daemon, send_toggle
 from voxtype.dependencies import DependencyChecker, SystemDependencyChecker
+from voxtype.dictation import Clipboard, DictationService, Recorder, Transcriber
 from voxtype.models import ModelScopeModelStore, ModelStore
+from voxtype.recorder import PwRecordRecorder
+from voxtype.transcriber import FunASRTranscriber
+
+RecorderFactory = Callable[[Config], Recorder]
+TranscriberFactory = Callable[[Config], Transcriber]
+ToggleClient = Callable[[], None]
+DaemonRunner = Callable[[DictationService], int]
+
+
+def _default_recorder_factory(config: Config) -> Recorder:
+    return PwRecordRecorder(audio_target=config.audio_target)
+
+
+def _default_transcriber_factory(config: Config) -> Transcriber:
+    return FunASRTranscriber(
+        model_id=config.model,
+        device=config.device,
+        language=config.language,
+    )
+
+
+def _default_toggle_client() -> None:
+    asyncio.run(send_toggle())
+
+
+def _default_daemon_runner(service: DictationService) -> int:
+    try:
+        asyncio.run(run_daemon(service))
+    except KeyboardInterrupt:
+        return 0
+    return 0
 
 
 def build_parser(
     dependency_checker: DependencyChecker | None = None,
     model_store: ModelStore | None = None,
+    *,
+    recorder_factory: RecorderFactory | None = None,
+    transcriber_factory: TranscriberFactory | None = None,
+    clipboard: Clipboard | None = None,
+    daemon_runner: DaemonRunner | None = None,
+    toggle_client: ToggleClient | None = None,
 ) -> argparse.ArgumentParser:
     checker = dependency_checker or SystemDependencyChecker()
     store = model_store or ModelScopeModelStore()
+    recorder_factory = recorder_factory or _default_recorder_factory
+    transcriber_factory = transcriber_factory or _default_transcriber_factory
+    clipboard_writer = clipboard if clipboard is not None else WlClipboard()
+    runner = daemon_runner or _default_daemon_runner
+    trigger = toggle_client or _default_toggle_client
     parser = argparse.ArgumentParser(prog="voxtype", description="Linux Wayland 本地语音输入助手")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -25,11 +71,21 @@ def build_parser(
         handler=partial(_handle_init, dependency_checker=checker, model_store=store)
     )
 
-    daemon_parser = subparsers.add_parser("daemon", help="启动后台守护进程（尚未实现）")
-    daemon_parser.set_defaults(handler=_handle_unimplemented)
+    daemon_parser = subparsers.add_parser(
+        "daemon", help="启动后台守护进程（手动前台运行，加载配置和模型）"
+    )
+    daemon_parser.set_defaults(
+        handler=partial(
+            _handle_daemon,
+            recorder_factory=recorder_factory,
+            transcriber_factory=transcriber_factory,
+            clipboard=clipboard_writer,
+            daemon_runner=runner,
+        )
+    )
 
-    toggle_parser = subparsers.add_parser("toggle", help="触发开始或停止听写（尚未实现）")
-    toggle_parser.set_defaults(handler=_handle_unimplemented)
+    toggle_parser = subparsers.add_parser("toggle", help="触发开始或停止听写")
+    toggle_parser.set_defaults(handler=partial(_handle_toggle, toggle_client=trigger))
 
     return parser
 
@@ -66,9 +122,43 @@ def _handle_init(
     return 0 if model_ready and not missing else 1
 
 
-def _handle_unimplemented(args: argparse.Namespace) -> int:
-    print(f"{args.command} 子命令尚未实现", file=sys.stderr)
-    return 1
+def _handle_daemon(
+    _args: argparse.Namespace,
+    *,
+    recorder_factory: RecorderFactory,
+    transcriber_factory: TranscriberFactory,
+    clipboard: Clipboard,
+    daemon_runner: DaemonRunner,
+) -> int:
+    try:
+        config = load_config()
+    except Exception as exc:
+        print(f"读取配置失败：{exc}", file=sys.stderr)
+        return 1
+
+    transcriber = transcriber_factory(config)
+    try:
+        transcriber.load()
+    except Exception as exc:
+        print(f"模型加载失败：{config.model}（{exc}）", file=sys.stderr)
+        return 1
+
+    recorder = recorder_factory(config)
+    service = DictationService(recorder, transcriber, clipboard)
+    return daemon_runner(service)
+
+
+def _handle_toggle(
+    _args: argparse.Namespace,
+    *,
+    toggle_client: ToggleClient,
+) -> int:
+    try:
+        toggle_client()
+    except Exception as exc:
+        print(f"无法通知 voxtype daemon：{exc}", file=sys.stderr)
+        return 1
+    return 0
 
 
 def main(
@@ -76,8 +166,21 @@ def main(
     *,
     dependency_checker: DependencyChecker | None = None,
     model_store: ModelStore | None = None,
+    recorder_factory: RecorderFactory | None = None,
+    transcriber_factory: TranscriberFactory | None = None,
+    clipboard: Clipboard | None = None,
+    daemon_runner: DaemonRunner | None = None,
+    toggle_client: ToggleClient | None = None,
 ) -> int:
-    parser = build_parser(dependency_checker=dependency_checker, model_store=model_store)
+    parser = build_parser(
+        dependency_checker=dependency_checker,
+        model_store=model_store,
+        recorder_factory=recorder_factory,
+        transcriber_factory=transcriber_factory,
+        clipboard=clipboard,
+        daemon_runner=daemon_runner,
+        toggle_client=toggle_client,
+    )
     args = parser.parse_args(argv)
     handler = cast(Callable[[argparse.Namespace], int], args.handler)
     return handler(args)

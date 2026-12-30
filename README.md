@@ -5,7 +5,8 @@ Linux Wayland 下的本地语音输入助手。
 ## 当前状态
 
 - 项目由 [`uv`](https://docs.astral.sh/uv/) 管理，提供可执行的 `voxtype` 命令。
-- 已提供 `init`、`daemon`、`toggle` 三个子命令入口；当前已实现 `voxtype init` 的配置生成、FunASR 模型下载与系统依赖检查，以及 YAML 配置加载。`daemon` 与 `toggle` 仍为占位入口，将在后续版本实现。
+- 已提供 `init`、`daemon`、`toggle` 三个子命令：`voxtype init` 负责配置生成、FunASR 模型下载与系统依赖检查；`voxtype daemon` 作为手动启动的前台常驻进程加载配置和 FunASR 模型，并通过 session D-Bus 暴露 `Toggle()` 方法；`voxtype toggle` 通过 D-Bus 触发一次**听写会话**，完成 PipeWire 录音、FunASR 离线**转写**并把**转写文本**写入剪贴板。
+- 当前版本不会自动模拟粘贴按键，也不会显示托盘图标或发送桌面通知；这些能力将在后续版本补充。
 - 已配置 ruff、mypy 与 GitHub Actions CI 检查。
 
 ## 环境要求
@@ -13,6 +14,7 @@ Linux Wayland 下的本地语音输入助手。
 - Linux（面向 Wayland 桌面）
 - Python 3.12 或更高版本
 - `uv`
+- PyTorch：FunASR 推理所需的运行时依赖。请根据 CPU 或 GPU 环境按 [PyTorch 官方说明](https://pytorch.org/get-started/locally/) 安装，例如在仓库环境执行 `uv pip install torch torchaudio`。
 
 ## 安装与运行
 
@@ -34,6 +36,59 @@ uv run voxtype init
 1. 在配置文件不存在时创建默认 YAML 配置；如果配置文件已存在，则保持原文件内容不变，不会覆盖你的自定义设置。
 2. 按配置中的 `model` 值下载 FunASR 模型（默认使用 ModelScope 缓存，需要网络）。
 3. 检查 `pw-record`、`wl-copy`、`ydotool`、`ydotoold` 四个系统前置命令；若存在缺失项，会逐项输出缺失命令与可操作提示，并返回非零退出码。
+
+## 使用流程
+
+首次使用前先执行一次 `voxtype init`，然后在单独的终端或由桌面会话手动启动前台常驻进程：
+
+```bash
+uv run voxtype daemon
+```
+
+daemon 启动时会读取 YAML 配置并立即加载 FunASR 模型到进程内复用；启动阶段不会重复执行系统依赖预检。模型加载完成后，在另一个终端或通过桌面快捷键触发听写：
+
+```bash
+uv run voxtype toggle
+```
+
+一次**听写会话**的使用方式：
+
+1. 第一次触发 `voxtype toggle`：daemon 使用 `pw-record` 按配置的 `audio_target` 开始录制单个**语音片段**（16kHz、单声道、16 位 WAV 临时文件）。
+2. 再次触发 `voxtype toggle`：停止录音并进入**转写**，使用 FunASR 按配置的 `model`、`language`、`device` 离线处理该语音片段，再通过 `wl-copy` 把非空的**转写文本**写入剪贴板。
+3. 写入剪贴板后会话回到空闲态；当前版本不自动发送粘贴按键，也不会恢复剪贴板中的旧内容。
+4. **转写**期间再次触发会被忽略。录音过短、静音或**转写文本**为空时静默结束并回到空闲态，不修改剪贴板；临时音频会在会话结束或失败后清理。
+
+## D-Bus 接口与桌面快捷键绑定
+
+`voxtype daemon` 在 session D-Bus 上暴露以下接口，`voxtype toggle` 内部即调用该 `Toggle()` 方法，调用会立即返回，实际听写会话异步执行：
+
+- 服务名：`io.github.codyhodev.Voxtype`
+- 对象路径：`/io/github/codyhodev/Voxtype`
+- 接口：`io.github.codyhodev.Voxtype`
+- 方法：`Toggle()`（无参数、无返回值）
+
+也可以不经过 `voxtype toggle`，直接用 D-Bus 工具或桌面快捷键命令触发：
+
+```bash
+gdbus call --session \
+  --dest io.github.codyhodev.Voxtype \
+  --object-path /io/github/codyhodev/Voxtype \
+  --method io.github.codyhodev.Voxtype.Toggle
+
+dbus-send --session --type=method_call \
+  --dest=io.github.codyhodev.Voxtype \
+  /io/github/codyhodev/Voxtype \
+  io.github.codyhodev.Voxtype.Toggle
+```
+
+在桌面环境中为 `voxtype toggle` 绑定一个**桌面快捷键**即可开始/停止听写。若不希望依赖当前目录，可把快捷命令写为仓库绝对路径（例如 `uv run --directory /path/to/voxtype voxtype toggle`），或使用已安装的 `voxtype toggle` 可执行文件：
+
+- **KDE Plasma**：系统设置 → 快捷键 → 自定义快捷键 → 新建 → 命令或脚本，填入 `uv run --directory /path/to/voxtype voxtype toggle` 或 `voxtype toggle`，再绑定你偏好的按键组合。
+- **GNOME**：设置 → 键盘 → 查看及自定义快捷键 → 自定义快捷键，名称填写 `voxtype toggle`，命令填写上述命令，再绑定按键。
+- **Sway**：在配置文件中添加 `bindsym $mod+d exec voxtype toggle`（按需替换按键组合）。
+- **Hyprland**：在配置文件中添加 `bind = SUPER, D, exec, voxtype toggle`（按需替换按键组合）。
+
+示例命令假设 `voxtype` 已在环境的 `PATH` 中；若在仓库内通过 `uv run` 使用，请使用带 `--directory` 的绝对路径形式。
 
 ## 系统前置条件
 

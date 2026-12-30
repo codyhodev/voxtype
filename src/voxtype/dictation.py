@@ -1,0 +1,97 @@
+import asyncio
+import logging
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Protocol
+
+logger = logging.getLogger(__name__)
+
+MIN_UTTERANCE_DURATION_SECONDS = 0.3
+
+
+class DictationState(Enum):
+    IDLE = "idle"
+    RECORDING = "recording"
+    TRANSCRIBING = "transcribing"
+
+
+@dataclass(frozen=True, slots=True)
+class Utterance:
+    audio_path: Path
+    duration_seconds: float
+    is_silent: bool
+
+
+class Recorder(Protocol):
+    def start(self) -> None: ...
+
+    def stop(self) -> Utterance: ...
+
+    def cancel(self) -> None: ...
+
+
+class Transcriber(Protocol):
+    def load(self) -> None: ...
+
+    def transcribe(self, audio_path: Path) -> str: ...
+
+
+class Clipboard(Protocol):
+    def write(self, text: str) -> None: ...
+
+
+class DictationService:
+    def __init__(
+        self,
+        recorder: Recorder,
+        transcriber: Transcriber,
+        clipboard: Clipboard,
+    ) -> None:
+        self._recorder = recorder
+        self._transcriber = transcriber
+        self._clipboard = clipboard
+        self._state = DictationState.IDLE
+        self._session_task: asyncio.Task[None] | None = None
+
+    @property
+    def state(self) -> DictationState:
+        return self._state
+
+    async def toggle(self) -> None:
+        if self._state is DictationState.IDLE:
+            self._state = DictationState.RECORDING
+            try:
+                self._recorder.start()
+            except Exception:
+                logger.exception("启动录音失败")
+                self._state = DictationState.IDLE
+        elif self._state is DictationState.RECORDING:
+            self._state = DictationState.TRANSCRIBING
+            self._session_task = asyncio.create_task(self._finish_session())
+
+    async def wait_until_idle(self) -> None:
+        task = self._session_task
+        if task is not None:
+            await task
+        self._session_task = None
+
+    async def _finish_session(self) -> None:
+        utterance: Utterance | None = None
+        try:
+            utterance = await asyncio.to_thread(self._recorder.stop)
+            if utterance.duration_seconds < MIN_UTTERANCE_DURATION_SECONDS or utterance.is_silent:
+                return
+            text = await asyncio.to_thread(self._transcriber.transcribe, utterance.audio_path)
+            transcript = text.strip()
+            if not transcript:
+                return
+            await asyncio.to_thread(self._clipboard.write, transcript)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("听写会话失败")
+        finally:
+            if utterance is not None:
+                utterance.audio_path.unlink(missing_ok=True)
+            self._state = DictationState.IDLE

@@ -4,7 +4,9 @@ import pytest
 import yaml
 
 from voxtype.cli import build_parser, main
+from voxtype.config import Config
 from voxtype.dependencies import REQUIRED_DEPENDENCIES, Dependency
+from voxtype.dictation import DictationService, DictationState, Utterance
 
 
 class FakeDependencyChecker:
@@ -144,3 +146,169 @@ def test_init_preserves_existing_config(tmp_path: Path, monkeypatch: pytest.Monk
 
     assert exit_code == 0
     assert config_path.read_text(encoding="utf-8") == original
+
+
+class FakeRecorder:
+    def start(self) -> None:
+        pass
+
+    def stop(self) -> Utterance:
+        raise AssertionError("unused")
+
+    def cancel(self) -> None:
+        pass
+
+
+class FakeDaemonTranscriber:
+    def __init__(self, events: list[str], *, load_error: Exception | None = None) -> None:
+        self.events = events
+        self.load_error = load_error
+        self.load_count = 0
+
+    def load(self) -> None:
+        self.events.append("load")
+        self.load_count += 1
+        if self.load_error is not None:
+            raise self.load_error
+
+    def transcribe(self, audio_path: Path) -> str:
+        return ""
+
+
+class FakeClipboard:
+    def __init__(self) -> None:
+        self.writes: list[str] = []
+
+    def write(self, text: str) -> None:
+        self.writes.append(text)
+
+
+def test_daemon_loads_config_and_model_then_runs_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(
+        "\n".join(
+            [
+                "paste_shortcut: ctrl+v",
+                "device: cuda:0",
+                "model: custom/model",
+                "language: zh",
+                "audio_target: usb-mic",
+                "notifications: false",
+                "ui_language: en",
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    events: list[str] = []
+    recorder_configs: list[Config] = []
+    transcriber_configs: list[Config] = []
+    captured_services: list[DictationService] = []
+
+    def recorder_factory(config: Config) -> FakeRecorder:
+        events.append("recorder")
+        recorder_configs.append(config)
+        return FakeRecorder()
+
+    def transcriber_factory(config: Config) -> FakeDaemonTranscriber:
+        events.append("transcriber")
+        transcriber_configs.append(config)
+        return FakeDaemonTranscriber(events)
+
+    def daemon_runner(service: DictationService) -> int:
+        events.append("run")
+        captured_services.append(service)
+        return 0
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=recorder_factory,
+        transcriber_factory=transcriber_factory,
+        clipboard=FakeClipboard(),
+        daemon_runner=daemon_runner,
+    )
+
+    assert exit_code == 0
+    expected_config = Config(
+        paste_shortcut="ctrl+v",
+        device="cuda:0",
+        model="custom/model",
+        language="zh",
+        audio_target="usb-mic",
+        notifications=False,
+        ui_language="en",
+    )
+    assert recorder_configs == [expected_config]
+    assert transcriber_configs == [expected_config]
+    assert events == ["transcriber", "load", "recorder", "run"]
+    assert len(captured_services) == 1
+    assert captured_services[0].state is DictationState.IDLE
+
+
+def test_daemon_returns_nonzero_when_model_load_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("model: iic/SenseVoiceSmall\n", encoding="utf-8")
+    events: list[str] = []
+    runner_called = False
+
+    def recorder_factory(config: Config) -> FakeRecorder:
+        return FakeRecorder()
+
+    def transcriber_factory(config: Config) -> FakeDaemonTranscriber:
+        return FakeDaemonTranscriber(events, load_error=RuntimeError("model missing"))
+
+    def daemon_runner(service: DictationService) -> int:
+        nonlocal runner_called
+        runner_called = True
+        return 0
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=recorder_factory,
+        transcriber_factory=transcriber_factory,
+        clipboard=FakeClipboard(),
+        daemon_runner=daemon_runner,
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code != 0
+    assert runner_called is False
+    assert "模型加载失败" in captured.err
+    assert "model missing" in captured.err
+
+
+def test_toggle_invokes_dbus_toggle_client() -> None:
+    calls: list[str] = []
+
+    def toggle_client() -> None:
+        calls.append("toggle")
+
+    exit_code = main(["toggle"], toggle_client=toggle_client)
+
+    assert exit_code == 0
+    assert calls == ["toggle"]
+
+
+def test_toggle_reports_dbus_failure(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def failing_toggle_client() -> None:
+        raise RuntimeError("daemon 未运行")
+
+    exit_code = main(["toggle"], toggle_client=failing_toggle_client)
+
+    captured = capsys.readouterr()
+    assert exit_code != 0
+    assert "daemon 未运行" in captured.err
