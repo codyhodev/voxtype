@@ -1,0 +1,20 @@
+[project]
+name = "voxtype"
+version = "0.1.0"
+description = "Linux Wayland 下的本地语音输入助手"
+requires-python = ">=3.12"
+dependencies = [
+    "pyyaml>=6.0.5",
+]
+
+[project.scripts]
+voxtype = "voxtype:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]

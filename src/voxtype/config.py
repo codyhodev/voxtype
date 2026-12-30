@@ -1,0 +1,57 @@
+from dataclasses import asdict, dataclass
+import os
+from pathlib import Path
+
+import yaml
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    paste_shortcut: str = "ctrl+shift+v"
+    device: str = "cpu"
+    model: str = "iic/SenseVoiceSmall"
+    language: str = "auto"
+    audio_target: str = "auto"
+    notifications: bool = True
+    ui_language: str = "zh"
+
+
+def default_config_path() -> Path:
+    xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
+    if xdg_config_home:
+        config_root = Path(xdg_config_home)
+    else:
+        config_root = Path.home() / ".config"
+    return config_root / "voxtype" / "config.yaml"
+
+
+def load_config(path: Path | None = None) -> Config:
+    config_path = path if path is not None else default_config_path()
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValueError(f"配置文件必须是 YAML 映射：{config_path}")
+    return Config(**data)
+
+
+def default_config() -> Config:
+    return Config()
+
+
+def render_config(config: Config) -> str:
+    return yaml.safe_dump(
+        asdict(config),
+        sort_keys=False,
+        allow_unicode=True,
+    )
+
+
+def write_default_config_if_missing(path: Path | None = None) -> tuple[Path, bool]:
+    config_path = path if path is not None else default_config_path()
+    if config_path.exists():
+        return config_path, False
+
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    config_path.write_text(render_config(default_config()), encoding="utf-8")
+    return config_path, True
