@@ -6,6 +6,7 @@ Linux Wayland 下的本地语音输入助手。
 
 - 项目由 [`uv`](https://docs.astral.sh/uv/) 管理，提供可执行的 `voxtype` 命令。
 - 已提供 `init`、`daemon`、`toggle` 三个子命令入口；当前已实现 `voxtype init` 的配置生成，以及 YAML 配置加载。`daemon` 与 `toggle` 仍为占位入口，将在后续版本实现。
+- 根据 ADR 0001，`init` 还将在后续迭代承担模型下载与系统依赖检查。
 - 测试通过 `uv run pytest` 运行。
 
 ## 环境要求
@@ -60,10 +61,10 @@ ui_language: zh
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `paste_shortcut` | `ctrl+shift+v` | 粘贴时模拟的按键组合，支持 `ctrl+shift+v`、`ctrl+v` 等组合。 |
+| `paste_shortcut` | `ctrl+shift+v` | 粘贴快捷键：voxtype 模拟发出的按键组合，支持 `ctrl+shift+v`、`ctrl+v` 等组合。 |
 | `device` | `cpu` | FunASR 推理设备，可使用 `cpu`、`cuda` 或带编号的设备（如 `cuda:0`）。 |
 | `model` | `iic/SenseVoiceSmall` | FunASR 模型 ID，可替换为其他模型。 |
-| `language` | `auto` | 识别语言，`auto` 表示自动识别，也可固定为指定语言。 |
+| `language` | `auto` | 转写语言，`auto` 表示自动判断，也可固定为指定语言。 |
 | `audio_target` | `auto` | PipeWire 采集目标，`auto` 表示自动选择音频源。 |
 | `notifications` | `true` | 是否在失败时发送桌面通知。 |
 | `ui_language` | `zh` | 托盘菜单语言，支持 `zh` 与 `en`。 |

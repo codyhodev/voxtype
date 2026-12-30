@@ -1,6 +1,6 @@
 import argparse
-from collections.abc import Sequence
 import sys
+from collections.abc import Sequence
 
 from voxtype.config import write_default_config_if_missing
 
@@ -13,10 +13,10 @@ def build_parser() -> argparse.ArgumentParser:
     init_parser.set_defaults(handler=_handle_init)
 
     daemon_parser = subparsers.add_parser("daemon", help="启动后台守护进程（尚未实现）")
-    daemon_parser.set_defaults(handler=_handle_daemon)
+    daemon_parser.set_defaults(handler=_handle_unimplemented)
 
     toggle_parser = subparsers.add_parser("toggle", help="触发开始或停止听写（尚未实现）")
-    toggle_parser.set_defaults(handler=_handle_toggle)
+    toggle_parser.set_defaults(handler=_handle_unimplemented)
 
     return parser
 
@@ -30,13 +30,8 @@ def _handle_init(_args: argparse.Namespace) -> int:
     return 0
 
 
-def _handle_daemon(_args: argparse.Namespace) -> int:
-    print("daemon 子命令尚未实现", file=sys.stderr)
-    return 1
-
-
-def _handle_toggle(_args: argparse.Namespace) -> int:
-    print("toggle 子命令尚未实现", file=sys.stderr)
+def _handle_unimplemented(args: argparse.Namespace) -> int:
+    print(f"{args.command} 子命令尚未实现", file=sys.stderr)
     return 1
 
 
