@@ -5,8 +5,7 @@ Linux Wayland 下的本地语音输入助手。
 ## 当前状态
 
 - 项目由 [`uv`](https://docs.astral.sh/uv/) 管理，提供可执行的 `voxtype` 命令。
-- 已提供 `init`、`daemon`、`toggle` 三个子命令入口；当前已实现 `voxtype init` 的配置生成，以及 YAML 配置加载。`daemon` 与 `toggle` 仍为占位入口，将在后续版本实现。
-- 根据 ADR 0001，`init` 还将在后续迭代承担模型下载与系统依赖检查。
+- 已提供 `init`、`daemon`、`toggle` 三个子命令入口；当前已实现 `voxtype init` 的配置生成、FunASR 模型下载与系统依赖检查，以及 YAML 配置加载。`daemon` 与 `toggle` 仍为占位入口，将在后续版本实现。
 - 已配置 ruff、mypy 与 GitHub Actions CI 检查。
 
 ## 环境要求
@@ -24,13 +23,34 @@ uv sync
 uv run voxtype --help
 ```
 
-首次使用前运行 `voxtype init` 生成默认配置：
+首次使用前必须执行一次 `voxtype init`：
 
 ```bash
 uv run voxtype init
 ```
 
-`init` 在配置文件不存在时创建默认 YAML 配置；如果配置文件已存在，则保持原文件内容不变，不会覆盖你的自定义设置。
+`init` 会依次完成以下工作：
+
+1. 在配置文件不存在时创建默认 YAML 配置；如果配置文件已存在，则保持原文件内容不变，不会覆盖你的自定义设置。
+2. 按配置中的 `model` 值下载 FunASR 模型（默认使用 ModelScope 缓存，需要网络）。
+3. 检查 `pw-record`、`wl-copy`、`ydotool`、`ydotoold` 四个系统前置命令；若存在缺失项，会逐项输出缺失命令与可操作提示，并返回非零退出码。
+
+## 系统前置条件
+
+除了 Python 与 `uv`，还需要准备以下系统组件：
+
+- **PipeWire**：提供 `pw-record`，用于录制语音片段。
+- **wl-clipboard**：提供 `wl-copy`，用于将转写文本写入 Wayland 剪贴板。
+- **ydotool**：提供 `ydotool` 与 `ydotoold`，用于模拟粘贴快捷键。
+- **`ydotoold` 守护进程与 `/dev/uinput` 权限**：使用前需确保当前用户可以读写 `/dev/uinput`，并已手动启动 `ydotoold`（例如执行 `ydotoold &`）。voxtype 不会自动启动、管理 `ydotoold` 或进行权限提权；`voxtype init` 只检查命令是否存在，不会校验守护进程是否运行或权限是否就绪。
+
+如果 `/dev/uinput` 权限不足，可按系统策略通过 udev 规则或临时调整权限，例如：
+
+```bash
+sudo chmod 666 /dev/uinput
+```
+
+重启后该权限可能需要重新设置，建议根据发行版配置持久化的 udev 规则。
 
 ## 开发检查
 
