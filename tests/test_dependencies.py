@@ -17,7 +17,7 @@ def test_system_dependency_checker_reports_no_missing_commands(
         _make_executable(tmp_path / command)
     monkeypatch.setenv("PATH", str(tmp_path))
 
-    assert SystemDependencyChecker().missing_commands() == []
+    assert SystemDependencyChecker().missing_dependencies() == []
 
 
 def test_system_dependency_checker_reports_only_missing_commands(
@@ -27,4 +27,7 @@ def test_system_dependency_checker_reports_only_missing_commands(
         _make_executable(tmp_path / command)
     monkeypatch.setenv("PATH", str(tmp_path))
 
-    assert SystemDependencyChecker().missing_commands() == ["wl-copy", "ydotoold"]
+    missing = SystemDependencyChecker().missing_dependencies()
+
+    assert [dependency.command for dependency in missing] == ["wl-copy", "ydotoold"]
+    assert all(dependency.hint for dependency in missing)

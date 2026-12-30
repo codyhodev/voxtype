@@ -31,16 +31,16 @@ REQUIRED_DEPENDENCIES: tuple[Dependency, ...] = (
 
 
 class DependencyChecker(Protocol):
-    def missing_commands(self) -> list[str]: ...
+    def missing_dependencies(self) -> list[Dependency]: ...
 
 
 class SystemDependencyChecker:
     def __init__(self, dependencies: Iterable[Dependency] = REQUIRED_DEPENDENCIES) -> None:
         self._dependencies = tuple(dependencies)
 
-    def missing_commands(self) -> list[str]:
+    def missing_dependencies(self) -> list[Dependency]:
         return [
-            dependency.command
+            dependency
             for dependency in self._dependencies
             if shutil.which(dependency.command) is None
         ]

@@ -4,14 +4,16 @@ import pytest
 import yaml
 
 from voxtype.cli import build_parser, main
+from voxtype.dependencies import REQUIRED_DEPENDENCIES, Dependency
 
 
 class FakeDependencyChecker:
     def __init__(self, missing: list[str] | None = None) -> None:
         self._missing = missing or []
 
-    def missing_commands(self) -> list[str]:
-        return list(self._missing)
+    def missing_dependencies(self) -> list[Dependency]:
+        dependencies = {dependency.command: dependency for dependency in REQUIRED_DEPENDENCIES}
+        return [dependencies[command] for command in self._missing if command in dependencies]
 
 
 class FakeModelStore:
