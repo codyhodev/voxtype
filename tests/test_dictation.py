@@ -386,6 +386,39 @@ def test_quit_while_transcribing_discards_transcript_and_cleans_up(tmp_path: Pat
     assert not utterance.audio_path.exists()
 
 
+def test_restart_cancels_active_session_and_discards_utterance(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    transcriber = FakeTranscriber("你好")
+    transcriber.release.clear()
+    clipboard = FakeClipboard()
+    paster = FakePaster()
+    service = DictationService(
+        FakeRecorder(utterance),
+        transcriber,
+        clipboard,
+        paster,
+    )
+
+    async def scenario() -> None:
+        await service.toggle()
+        await service.toggle()
+        await asyncio.to_thread(transcriber.started.wait, 5)
+        assert _state(service) is DictationState.TRANSCRIBING
+
+        await service.restart()
+
+        assert _state(service) is DictationState.IDLE
+        assert not utterance.audio_path.exists()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        transcriber.release.set()
+
+    assert clipboard.writes == []
+    assert paster.shortcuts == []
+
+
 def test_quit_while_stopping_recording_cleans_up_utterance(tmp_path: Path) -> None:
     utterance = _utterance(tmp_path)
     stop_release = threading.Event()
@@ -572,6 +605,46 @@ def test_session_returns_idle_before_slow_failure_notification_finishes(tmp_path
         notifier.release.set()
 
     assert notifier.messages == ["转写失败：model failed"]
+
+
+def test_new_session_is_not_reset_when_previous_failure_notification_finishes(
+    tmp_path: Path,
+) -> None:
+    utterance = _utterance(tmp_path)
+    recorder = FakeRecorder(utterance)
+    notifier = BlockingNotifier()
+    service = DictationService(
+        recorder,
+        FakeTranscriber(RuntimeError("model failed")),
+        FakeClipboard(),
+        FakePaster(),
+        notifier=notifier,
+    )
+
+    async def scenario() -> None:
+        await service.toggle()
+        await service.toggle()
+        await asyncio.to_thread(notifier.started.wait, 5)
+        assert _state(service) is DictationState.IDLE
+
+        await service.toggle()
+        assert _state(service) is DictationState.RECORDING
+        notifier.release.set()
+        await service.wait_until_idle()
+        assert _state(service) is DictationState.RECORDING
+        assert recorder.start_count == 2
+
+        await service.quit()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        notifier.release.set()
+
+    assert notifier.messages == ["转写失败：model failed"]
+    assert recorder.cancel_count == 1
+    assert _state(service) is DictationState.IDLE
+    assert not utterance.audio_path.exists()
 
 
 def test_start_failure_returns_idle_before_slow_notification_finishes(tmp_path: Path) -> None:

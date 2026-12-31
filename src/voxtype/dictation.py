@@ -105,6 +105,7 @@ class DictationService:
         self._state = DictationState.IDLE
         self._state_listeners: list[StateListener] = []
         self._session_task: asyncio.Task[None] | None = None
+        self._session_generation = 0
 
     @property
     def state(self) -> DictationState:
@@ -133,6 +134,7 @@ class DictationService:
 
     async def toggle(self) -> None:
         if self._state is DictationState.IDLE:
+            self._session_generation += 1
             self._set_state(DictationState.RECORDING)
             try:
                 self._recorder.start()
@@ -141,13 +143,16 @@ class DictationService:
                 await self._fail_session(f"录音失败：{exc}")
         elif self._state is DictationState.RECORDING:
             self._set_state(DictationState.TRANSCRIBING)
-            self._session_task = asyncio.create_task(self._finish_session())
+            self._session_task = asyncio.create_task(self._finish_session(self._session_generation))
 
     async def wait_until_idle(self) -> None:
         task = self._session_task
         if task is not None:
             await task
         self._session_task = None
+
+    async def restart(self) -> None:
+        await self.quit()
 
     async def quit(self) -> None:
         if self._state is DictationState.RECORDING:
@@ -175,7 +180,7 @@ class DictationService:
             return
         await asyncio.to_thread(notify_safely, self._notifier, message)
 
-    async def _finish_session(self) -> None:
+    async def _finish_session(self, generation: int) -> None:
         utterance: Utterance | None = None
         stop_future = asyncio.ensure_future(asyncio.to_thread(self._recorder.stop))
         try:
@@ -238,4 +243,5 @@ class DictationService:
         finally:
             if utterance is not None:
                 utterance.audio_path.unlink(missing_ok=True)
-            self._set_state(DictationState.IDLE)
+            if generation == self._session_generation:
+                self._set_state(DictationState.IDLE)
