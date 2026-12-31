@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -182,6 +183,17 @@ class FakeClipboard:
     def write(self, text: str) -> None:
         self.writes.append(text)
 
+    def wait_until_ready(self) -> None:
+        pass
+
+
+class FakePaster:
+    def __init__(self) -> None:
+        self.shortcuts: list[str] = []
+
+    def paste(self, shortcut: str) -> None:
+        self.shortcuts.append(shortcut)
+
 
 def test_daemon_loads_config_and_model_then_runs_service(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -312,3 +324,51 @@ def test_toggle_reports_dbus_failure(
     captured = capsys.readouterr()
     assert exit_code != 0
     assert "daemon 未运行" in captured.err
+
+
+def test_daemon_uses_configured_paste_shortcut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("paste_shortcut: ctrl+v\n", encoding="utf-8")
+    utterance_path = tmp_path / "utterance.wav"
+    utterance_path.write_bytes(b"RIFF")
+    captured_services: list[DictationService] = []
+    paster = FakePaster()
+
+    class DaemonRecorder(FakeRecorder):
+        def stop(self) -> Utterance:
+            return Utterance(audio_path=utterance_path, duration_seconds=1.0, is_silent=False)
+
+    class DaemonTranscriber(FakeDaemonTranscriber):
+        def transcribe(self, audio_path: Path) -> str:
+            return "你好"
+
+    def daemon_runner(service: DictationService) -> int:
+        captured_services.append(service)
+        return 0
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=lambda config: DaemonRecorder(),
+        transcriber_factory=lambda config: DaemonTranscriber([]),
+        clipboard=FakeClipboard(),
+        paster=paster,
+        daemon_runner=daemon_runner,
+    )
+
+    assert exit_code == 0
+    assert len(captured_services) == 1
+    service = captured_services[0]
+
+    async def run_session() -> None:
+        await service.toggle()
+        await service.toggle()
+        await service.wait_until_idle()
+
+    asyncio.run(run_session())
+
+    assert paster.shortcuts == ["ctrl+v"]

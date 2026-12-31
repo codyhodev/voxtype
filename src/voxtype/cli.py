@@ -11,6 +11,7 @@ from voxtype.dbus_daemon import run_daemon, send_toggle
 from voxtype.dependencies import DependencyChecker, SystemDependencyChecker
 from voxtype.dictation import Clipboard, DictationService, Recorder, Transcriber
 from voxtype.models import ModelScopeModelStore, ModelStore
+from voxtype.paste import Paster, YdotoolPaster
 from voxtype.recorder import PwRecordRecorder
 from voxtype.transcriber import FunASRTranscriber
 
@@ -51,6 +52,7 @@ def build_parser(
     recorder_factory: RecorderFactory | None = None,
     transcriber_factory: TranscriberFactory | None = None,
     clipboard: Clipboard | None = None,
+    paster: Paster | None = None,
     daemon_runner: DaemonRunner | None = None,
     toggle_client: ToggleClient | None = None,
 ) -> argparse.ArgumentParser:
@@ -59,6 +61,7 @@ def build_parser(
     recorder_factory = recorder_factory or _default_recorder_factory
     transcriber_factory = transcriber_factory or _default_transcriber_factory
     clipboard_writer = clipboard if clipboard is not None else WlClipboard()
+    paste_injector = paster if paster is not None else YdotoolPaster()
     runner = daemon_runner or _default_daemon_runner
     trigger = toggle_client or _default_toggle_client
     parser = argparse.ArgumentParser(prog="voxtype", description="Linux Wayland 本地语音输入助手")
@@ -80,6 +83,7 @@ def build_parser(
             recorder_factory=recorder_factory,
             transcriber_factory=transcriber_factory,
             clipboard=clipboard_writer,
+            paster=paste_injector,
             daemon_runner=runner,
         )
     )
@@ -128,6 +132,7 @@ def _handle_daemon(
     recorder_factory: RecorderFactory,
     transcriber_factory: TranscriberFactory,
     clipboard: Clipboard,
+    paster: Paster,
     daemon_runner: DaemonRunner,
 ) -> int:
     try:
@@ -144,7 +149,13 @@ def _handle_daemon(
         return 1
 
     recorder = recorder_factory(config)
-    service = DictationService(recorder, transcriber, clipboard)
+    service = DictationService(
+        recorder,
+        transcriber,
+        clipboard,
+        paster,
+        paste_shortcut=config.paste_shortcut,
+    )
     return daemon_runner(service)
 
 
@@ -169,6 +180,7 @@ def main(
     recorder_factory: RecorderFactory | None = None,
     transcriber_factory: TranscriberFactory | None = None,
     clipboard: Clipboard | None = None,
+    paster: Paster | None = None,
     daemon_runner: DaemonRunner | None = None,
     toggle_client: ToggleClient | None = None,
 ) -> int:
@@ -178,6 +190,7 @@ def main(
         recorder_factory=recorder_factory,
         transcriber_factory=transcriber_factory,
         clipboard=clipboard,
+        paster=paster,
         daemon_runner=daemon_runner,
         toggle_client=toggle_client,
     )

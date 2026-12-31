@@ -5,15 +5,19 @@ from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
+from voxtype.paste import Paster
+
 logger = logging.getLogger(__name__)
 
 MIN_UTTERANCE_DURATION_SECONDS = 0.3
+DEFAULT_PASTE_SHORTCUT = "ctrl+shift+v"
 
 
 class DictationState(Enum):
     IDLE = "idle"
     RECORDING = "recording"
     TRANSCRIBING = "transcribing"
+    PASTING = "pasting"
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +44,8 @@ class Transcriber(Protocol):
 class Clipboard(Protocol):
     def write(self, text: str) -> None: ...
 
+    def wait_until_ready(self) -> None: ...
+
 
 class DictationService:
     def __init__(
@@ -47,10 +53,15 @@ class DictationService:
         recorder: Recorder,
         transcriber: Transcriber,
         clipboard: Clipboard,
+        paster: Paster,
+        *,
+        paste_shortcut: str = DEFAULT_PASTE_SHORTCUT,
     ) -> None:
         self._recorder = recorder
         self._transcriber = transcriber
         self._clipboard = clipboard
+        self._paster = paster
+        self._paste_shortcut = paste_shortcut
         self._state = DictationState.IDLE
         self._session_task: asyncio.Task[None] | None = None
 
@@ -83,7 +94,7 @@ class DictationService:
             except Exception:
                 logger.exception("取消录音失败")
             self._state = DictationState.IDLE
-        elif self._state is DictationState.TRANSCRIBING:
+        elif self._state in (DictationState.TRANSCRIBING, DictationState.PASTING):
             task = self._session_task
             if task is not None:
                 task.cancel()
@@ -114,6 +125,9 @@ class DictationService:
             if not transcript:
                 return
             await asyncio.to_thread(self._clipboard.write, transcript)
+            await asyncio.to_thread(self._clipboard.wait_until_ready)
+            self._state = DictationState.PASTING
+            await asyncio.to_thread(self._paster.paste, self._paste_shortcut)
         except asyncio.CancelledError:
             raise
         except Exception:

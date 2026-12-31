@@ -64,14 +64,56 @@ class FakeTranscriber:
 
 
 class FakeClipboard:
-    def __init__(self, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        error: Exception | None = None,
+        *,
+        ready_error: Exception | None = None,
+        events: list[str] | None = None,
+    ) -> None:
         self.writes: list[str] = []
         self.error = error
+        self.ready_error = ready_error
+        self.events = events
+        self.ready_calls = 0
 
     def write(self, text: str) -> None:
         if self.error is not None:
             raise self.error
         self.writes.append(text)
+        if self.events is not None:
+            self.events.append("clipboard_write")
+
+    def wait_until_ready(self) -> None:
+        self.ready_calls += 1
+        if self.ready_error is not None:
+            raise self.ready_error
+        if self.events is not None:
+            self.events.append("clipboard_ready")
+
+
+class FakePaster:
+    def __init__(
+        self,
+        error: Exception | None = None,
+        *,
+        events: list[str] | None = None,
+    ) -> None:
+        self.shortcuts: list[str] = []
+        self.error = error
+        self.events = events
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+
+    def paste(self, shortcut: str) -> None:
+        self.shortcuts.append(shortcut)
+        self.started.set()
+        if self.events is not None:
+            self.events.append("paste")
+        self.release.wait(timeout=5)
+        if self.error is not None:
+            raise self.error
 
 
 def _utterance(
@@ -88,8 +130,12 @@ def test_toggle_starts_recording_then_stops_transcribes_and_writes_clipboard(
     utterance = _utterance(tmp_path)
     recorder = FakeRecorder(utterance)
     transcriber = FakeTranscriber("你好")
-    clipboard = FakeClipboard()
-    service = DictationService(recorder, transcriber, clipboard)
+    events: list[str] = []
+    clipboard = FakeClipboard(events=events)
+    paster = FakePaster(
+        events=events,
+    )
+    service = DictationService(recorder, transcriber, clipboard, paster)
 
     async def scenario() -> None:
         await service.toggle()
@@ -108,6 +154,9 @@ def test_toggle_starts_recording_then_stops_transcribes_and_writes_clipboard(
     assert recorder.stop_count == 1
     assert transcriber.paths == [utterance.audio_path]
     assert clipboard.writes == ["你好"]
+    assert clipboard.ready_calls == 1
+    assert paster.shortcuts == ["ctrl+shift+v"]
+    assert events == ["clipboard_write", "clipboard_ready", "paste"]
     assert not utterance.audio_path.exists()
 
 
@@ -117,7 +166,8 @@ def test_toggle_while_transcribing_is_ignored(tmp_path: Path) -> None:
     transcriber = FakeTranscriber("你好")
     transcriber.release.clear()
     clipboard = FakeClipboard()
-    service = DictationService(recorder, transcriber, clipboard)
+    paster = FakePaster()
+    service = DictationService(recorder, transcriber, clipboard, paster)
 
     async def scenario() -> None:
         await service.toggle()
@@ -137,13 +187,15 @@ def test_toggle_while_transcribing_is_ignored(tmp_path: Path) -> None:
     assert _state(service) is DictationState.IDLE
     assert recorder.start_count == 1
     assert clipboard.writes == ["你好"]
+    assert paster.shortcuts == ["ctrl+shift+v"]
 
 
 def test_empty_transcript_does_not_modify_clipboard_and_cleans_up(tmp_path: Path) -> None:
     utterance = _utterance(tmp_path)
     transcriber = FakeTranscriber("   ")
     clipboard = FakeClipboard()
-    service = DictationService(FakeRecorder(utterance), transcriber, clipboard)
+    paster = FakePaster()
+    service = DictationService(FakeRecorder(utterance), transcriber, clipboard, paster)
 
     async def scenario() -> None:
         await service.toggle()
@@ -153,6 +205,8 @@ def test_empty_transcript_does_not_modify_clipboard_and_cleans_up(tmp_path: Path
     asyncio.run(scenario())
 
     assert clipboard.writes == []
+    assert clipboard.ready_calls == 0
+    assert paster.shortcuts == []
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
@@ -170,12 +224,14 @@ def test_short_or_silent_utterance_skips_transcription_and_clipboard(tmp_path: P
         utterance = Utterance(audio_path=path, duration_seconds=duration, is_silent=silent)
         transcriber = FakeTranscriber("不应出现")
         clipboard = FakeClipboard()
-        service = DictationService(FakeRecorder(utterance), transcriber, clipboard)
+        paster = FakePaster()
+        service = DictationService(FakeRecorder(utterance), transcriber, clipboard, paster)
 
         asyncio.run(_run_full_session(service))
 
         assert transcriber.paths == []
         assert clipboard.writes == []
+        assert paster.shortcuts == []
         assert _state(service) is DictationState.IDLE
         assert not path.exists()
 
@@ -184,7 +240,8 @@ def test_session_failure_returns_to_idle_and_cleans_up(tmp_path: Path) -> None:
     utterance = _utterance(tmp_path)
     transcriber = FakeTranscriber(RuntimeError("model failed"))
     clipboard = FakeClipboard()
-    service = DictationService(FakeRecorder(utterance), transcriber, clipboard)
+    paster = FakePaster()
+    service = DictationService(FakeRecorder(utterance), transcriber, clipboard, paster)
 
     async def scenario() -> None:
         await service.toggle()
@@ -194,13 +251,14 @@ def test_session_failure_returns_to_idle_and_cleans_up(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
     assert clipboard.writes == []
+    assert paster.shortcuts == []
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
 
 def test_recorder_start_failure_stays_idle(tmp_path: Path) -> None:
     recorder = FakeRecorder(_utterance(tmp_path), start_error=RuntimeError("no microphone"))
-    service = DictationService(recorder, FakeTranscriber(), FakeClipboard())
+    service = DictationService(recorder, FakeTranscriber(), FakeClipboard(), FakePaster())
 
     async def scenario() -> None:
         await service.toggle()
@@ -212,7 +270,7 @@ def test_recorder_start_failure_stays_idle(tmp_path: Path) -> None:
 
 def test_quit_while_recording_cancels_recorder_and_returns_idle(tmp_path: Path) -> None:
     recorder = FakeRecorder(_utterance(tmp_path))
-    service = DictationService(recorder, FakeTranscriber(), FakeClipboard())
+    service = DictationService(recorder, FakeTranscriber(), FakeClipboard(), FakePaster())
 
     async def scenario() -> None:
         await service.toggle()
@@ -229,7 +287,8 @@ def test_quit_while_transcribing_discards_transcript_and_cleans_up(tmp_path: Pat
     transcriber = FakeTranscriber("你好")
     transcriber.release.clear()
     clipboard = FakeClipboard()
-    service = DictationService(FakeRecorder(utterance), transcriber, clipboard)
+    paster = FakePaster()
+    service = DictationService(FakeRecorder(utterance), transcriber, clipboard, paster)
 
     async def scenario() -> None:
         await service.toggle()
@@ -242,6 +301,7 @@ def test_quit_while_transcribing_discards_transcript_and_cleans_up(tmp_path: Pat
     asyncio.run(scenario())
 
     assert clipboard.writes == []
+    assert paster.shortcuts == []
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
@@ -251,7 +311,8 @@ def test_quit_while_stopping_recording_cleans_up_utterance(tmp_path: Path) -> No
     stop_release = threading.Event()
     recorder = FakeRecorder(utterance, stop_release=stop_release)
     clipboard = FakeClipboard()
-    service = DictationService(recorder, FakeTranscriber("你好"), clipboard)
+    paster = FakePaster()
+    service = DictationService(recorder, FakeTranscriber("你好"), clipboard, paster)
 
     async def scenario() -> None:
         await service.toggle()
@@ -265,6 +326,7 @@ def test_quit_while_stopping_recording_cleans_up_utterance(tmp_path: Path) -> No
     asyncio.run(scenario())
 
     assert clipboard.writes == []
+    assert paster.shortcuts == []
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
@@ -276,7 +338,8 @@ def test_consecutive_sessions_each_write_clipboard(tmp_path: Path) -> None:
     recorder = FakeRecorder()
     transcriber = FakeTranscriber("你好")
     clipboard = FakeClipboard()
-    service = DictationService(recorder, transcriber, clipboard)
+    paster = FakePaster()
+    service = DictationService(recorder, transcriber, clipboard, paster)
 
     async def scenario() -> None:
         for utterance in utterances:
@@ -289,5 +352,117 @@ def test_consecutive_sessions_each_write_clipboard(tmp_path: Path) -> None:
 
     assert recorder.start_count == 2
     assert clipboard.writes == ["你好", "你好"]
+    assert paster.shortcuts == ["ctrl+shift+v", "ctrl+shift+v"]
     assert not first.audio_path.exists()
     assert not second.audio_path.exists()
+
+
+def test_paste_failure_returns_to_idle_and_keeps_clipboard(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    clipboard = FakeClipboard()
+    paster = FakePaster(RuntimeError("ydotoold 未运行"))
+    service = DictationService(
+        FakeRecorder(utterance),
+        FakeTranscriber("你好"),
+        clipboard,
+        paster,
+    )
+
+    asyncio.run(_run_full_session(service))
+
+    assert clipboard.writes == ["你好"]
+    assert paster.shortcuts == ["ctrl+shift+v"]
+    assert _state(service) is DictationState.IDLE
+    assert not utterance.audio_path.exists()
+
+
+def test_clipboard_readiness_failure_skips_paste_and_returns_to_idle(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    clipboard = FakeClipboard(ready_error=RuntimeError("剪贴板未就绪"))
+    paster = FakePaster()
+    service = DictationService(
+        FakeRecorder(utterance),
+        FakeTranscriber("你好"),
+        clipboard,
+        paster,
+    )
+
+    asyncio.run(_run_full_session(service))
+
+    assert clipboard.writes == ["你好"]
+    assert clipboard.ready_calls == 1
+    assert paster.shortcuts == []
+    assert _state(service) is DictationState.IDLE
+    assert not utterance.audio_path.exists()
+
+
+def test_toggle_while_pasting_is_ignored(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    recorder = FakeRecorder(utterance)
+    clipboard = FakeClipboard()
+    paster = FakePaster()
+    paster.release.clear()
+    service = DictationService(recorder, FakeTranscriber("你好"), clipboard, paster)
+
+    async def scenario() -> None:
+        await service.toggle()
+        await service.toggle()
+        await asyncio.to_thread(paster.started.wait, 5)
+        assert _state(service) is DictationState.PASTING
+
+        await service.toggle()
+        assert _state(service) is DictationState.PASTING
+        assert recorder.start_count == 1
+
+        paster.release.set()
+        await service.wait_until_idle()
+
+    asyncio.run(scenario())
+
+    assert _state(service) is DictationState.IDLE
+    assert recorder.start_count == 1
+    assert paster.shortcuts == ["ctrl+shift+v"]
+
+
+def test_custom_paste_shortcut_is_used(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    paster = FakePaster()
+    service = DictationService(
+        FakeRecorder(utterance),
+        FakeTranscriber("你好"),
+        FakeClipboard(),
+        paster,
+        paste_shortcut="ctrl+v",
+    )
+
+    asyncio.run(_run_full_session(service))
+
+    assert paster.shortcuts == ["ctrl+v"]
+
+
+def test_quit_while_pasting_returns_idle(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    clipboard = FakeClipboard()
+    paster = FakePaster()
+    paster.release.clear()
+    service = DictationService(
+        FakeRecorder(utterance),
+        FakeTranscriber("你好"),
+        clipboard,
+        paster,
+    )
+
+    async def scenario() -> None:
+        await service.toggle()
+        await service.toggle()
+        await asyncio.to_thread(paster.started.wait, 5)
+        await service.quit()
+        paster.release.set()
+        await asyncio.sleep(0.01)
+
+    asyncio.run(scenario())
+
+    assert clipboard.writes == ["你好"]
+    assert paster.shortcuts == ["ctrl+shift+v"]
+    assert _state(service) is DictationState.IDLE
+    assert not utterance.audio_path.exists()

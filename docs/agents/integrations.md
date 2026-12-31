@@ -22,7 +22,14 @@
 
 - 真实 `wl-copy` 会 fork 后台进程继续持有继承的 stdout/stderr；如果以管道捕获输出（例如 `capture_output=True`），`subprocess.run` 可能等待子进程关闭 fd 而挂起。
 - `src/voxtype/clipboard.py` 因此把 `stdout` 与 `stderr` 设为 `subprocess.DEVNULL`，并在 `-c` 失败时抛出 `RuntimeError`。
+- `wl-copy` 父进程可能在后台子进程真正取得 Wayland selection 之前就退出；`WlClipboard.wait_until_ready()` 通过轮询 `wl-paste --list-types` 确认剪贴板就绪，超时抛出 `RuntimeError`。若环境没有 `wl-paste`，等待一个轮询间隔后继续。
 - 契约测试的假 `wl-copy` 会 fork 一个短暂持有输出 fd 的子进程，见 `tests/test_clipboard.py` 的 `test_wl_clipboard_does_not_wait_for_wl_copy_background_process`。
+
+## `ydotool`
+
+- 粘贴快捷键解析与 `ydotool` 调用集中在 `src/voxtype/paste.py`：`parse_shortcut` 支持 `ctrl`/`shift`/`alt`/`super` 等修饰键加一个主键，`build_ydotool_command` 生成 `ydotool key <keycode>:1 ... <keycode>:0 ...`（按下顺序与逆序释放）。
+- `YdotoolPaster.paste()` 将 `stdout`/`stderr` 设为 `subprocess.DEVNULL`，设置超时，并在命令缺失、超时或非零退出时抛出 `RuntimeError`。
+- `DictationService` 只在**转写文本**写入剪贴板并确认就绪后进入**粘贴中**状态再调用粘贴；粘贴失败记录日志并回到空闲态，剪贴板继续保留**转写文本**。
 
 ## `pw-record`
 

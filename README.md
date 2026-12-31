@@ -5,8 +5,8 @@ Linux Wayland 下的本地语音输入助手。
 ## 当前状态
 
 - 项目由 [`uv`](https://docs.astral.sh/uv/) 管理，提供可执行的 `voxtype` 命令。
-- 已提供 `init`、`daemon`、`toggle` 三个子命令：`voxtype init` 负责配置生成、FunASR 模型下载与系统依赖检查；`voxtype daemon` 作为手动启动的前台常驻进程加载配置和 FunASR 模型，并通过 session D-Bus 暴露 `Toggle()` 方法；`voxtype toggle` 通过 D-Bus 触发一次**听写会话**，完成 PipeWire 录音、FunASR 离线**转写**并把**转写文本**写入剪贴板。
-- 当前版本不会自动模拟粘贴按键，也不会显示托盘图标或发送桌面通知；这些能力将在后续版本补充。
+- 已提供 `init`、`daemon`、`toggle` 三个子命令：`voxtype init` 负责配置生成、FunASR 模型下载与系统依赖检查；`voxtype daemon` 作为手动启动的前台常驻进程加载配置和 FunASR 模型，并通过 session D-Bus 暴露 `Toggle()` 方法；`voxtype toggle` 通过 D-Bus 触发一次**听写会话**，完成 PipeWire 录音、FunASR 离线**转写**、把**转写文本**写入剪贴板，再通过 `ydotool` 模拟配置的**粘贴快捷键**自动粘贴到当前光标位置。
+- 当前版本不显示托盘图标或发送桌面通知；这些能力将在后续版本补充。
 - 已配置 ruff、mypy 与 GitHub Actions CI 检查。
 
 ## 环境要求
@@ -66,8 +66,8 @@ uv run voxtype toggle
 
 1. 第一次触发 `voxtype toggle`：daemon 使用 `pw-record` 按配置的 `audio_target` 开始录制单个**语音片段**（16kHz、单声道、16 位 WAV 临时文件）。
 2. 再次触发 `voxtype toggle`：停止录音并进入**转写**，使用 FunASR 按配置的 `model`、`language`、`device` 离线处理该语音片段，再通过 `wl-copy` 把非空的**转写文本**写入剪贴板。
-3. 写入剪贴板后会话回到空闲态；当前版本不自动发送粘贴按键，也不会恢复剪贴板中的旧内容。
-4. **转写**期间再次触发会被忽略。录音过短、静音或**转写文本**为空时静默结束并回到空闲态，不修改剪贴板；临时语音片段文件会在会话结束或失败后清理。
+3. 写入并确认剪贴板就绪后，会话进入**粘贴中**，通过 `ydotool` 模拟配置的 `paste_shortcut`（默认 `Ctrl+Shift+V`，可配置为 `Ctrl+V` 等组合）把**转写文本**粘贴到当前光标位置；粘贴完成后回到空闲态，剪贴板继续保留**转写文本**，不会恢复旧内容。
+4. **转写**与**粘贴中**期间再次触发会被忽略。粘贴失败时 daemon 不会崩溃，记录日志后回到空闲态。录音过短、静音或**转写文本**为空时静默结束并回到空闲态，不修改剪贴板；临时语音片段文件会在会话结束或失败后清理。
 
 ## D-Bus 接口与桌面快捷键绑定
 
@@ -107,8 +107,8 @@ dbus-send --session --type=method_call \
 
 - **PipeWire**：提供 `pw-record`，用于录制语音片段。
 - **wl-clipboard**：提供 `wl-copy`，用于将转写文本写入 Wayland 剪贴板。
-- **ydotool**：提供 `ydotool` 与 `ydotoold`，用于模拟粘贴快捷键。
-- **`ydotoold` 守护进程与 `/dev/uinput` 权限**：使用前需确保当前用户可以读写 `/dev/uinput`，并已手动启动 `ydotoold`（例如执行 `ydotoold &`）。voxtype 不会自动启动、管理 `ydotoold` 或进行权限提权；`voxtype init` 只检查命令是否存在，不会校验守护进程是否运行或权限是否就绪。
+- **ydotool**：提供 `ydotool` 与 `ydotoold`，用于在剪贴板就绪后模拟配置的**粘贴快捷键**（默认 `Ctrl+Shift+V`）。
+- **`ydotoold` 守护进程与 `/dev/uinput` 权限**：使用前需确保当前用户可以读写 `/dev/uinput`，并已手动启动 `ydotoold`（例如执行 `ydotoold &`）。未启动 `ydotoold` 或权限不足时粘贴会失败，daemon 会记录日志并回到空闲态而不会崩溃。voxtype 不会自动启动、管理 `ydotoold` 或进行权限提权；`voxtype init` 只检查命令是否存在，不会校验守护进程是否运行或权限是否就绪。
 
 如果 `/dev/uinput` 权限不足，可按系统策略通过 udev 规则或临时调整权限，例如：
 
@@ -160,7 +160,7 @@ ui_language: zh
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `paste_shortcut` | `ctrl+shift+v` | 粘贴快捷键：voxtype 模拟发出的按键组合，支持 `ctrl+shift+v`、`ctrl+v` 等组合。 |
+| `paste_shortcut` | `ctrl+shift+v` | **粘贴快捷键**：voxtype 通过 `ydotool` 模拟发出的按键组合，由修饰键（`ctrl`、`shift`、`alt`、`super`/`meta`）与一个主键组合而成，支持 `ctrl+shift+v`、`ctrl+v` 等。 |
 | `device` | `cpu` | FunASR 推理设备，可使用 `cpu`、`cuda` 或带编号的设备（如 `cuda:0`）。 |
 | `model` | `iic/SenseVoiceSmall` | FunASR 模型 ID，可替换为其他模型。 |
 | `language` | `auto` | 转写语言，`auto` 表示自动判断，也可固定为指定语言。 |
