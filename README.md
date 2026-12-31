@@ -171,7 +171,7 @@ ui_language: zh
 
 ## 错误通知
 
-- `voxtype daemon` 通过 session D-Bus 调用 Freedesktop 通知服务 `org.freedesktop.Notifications` 的 `Notify` 方法发送错误通知，通知正文包含失败阶段与具体原因，例如“转写失败：……”“粘贴失败：……”。
+- `voxtype daemon` 通过 session D-Bus 调用 Freedesktop 通知服务 `org.freedesktop.Notifications` 的 `Notify` 方法发送错误通知，通知正文包含失败阶段与具体原因，例如“转写失败：……”“剪贴板就绪失败：……”“粘贴失败：……”。
 - 会触发通知的失败包括：模型加载失败、录音启动或停止/音频采集失败、**转写**失败、剪贴板写入或就绪失败、粘贴失败。模型加载失败时 daemon 发送通知后仍会以非零状态退出，并在标准错误中输出原因。
 - `notifications: false` 时，上述所有失败（包括模型加载失败）都不会发送桌面通知。
 - 正常流程、录音过短、静音、空**转写文本**或模型无语音时保持静默，不发送通知。

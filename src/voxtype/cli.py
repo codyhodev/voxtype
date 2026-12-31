@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import logging
 import sys
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -12,12 +11,10 @@ from voxtype.dbus_daemon import run_daemon, send_toggle
 from voxtype.dependencies import DependencyChecker, SystemDependencyChecker
 from voxtype.dictation import Clipboard, DictationService, Recorder, Transcriber
 from voxtype.models import ModelScopeModelStore, ModelStore
-from voxtype.notifications import FreedesktopNotifier, Notifier
+from voxtype.notifications import FreedesktopNotifier, Notifier, notify_safely
 from voxtype.paste import Paster, YdotoolPaster, parse_shortcut
 from voxtype.recorder import PwRecordRecorder
 from voxtype.transcriber import FunASRTranscriber
-
-logger = logging.getLogger(__name__)
 
 RecorderFactory = Callable[[Config], Recorder]
 TranscriberFactory = Callable[[Config], Transcriber]
@@ -162,10 +159,7 @@ def _handle_daemon(
         message = f"模型加载失败：{config.model}（{exc}）"
         print(message, file=sys.stderr)
         if config.notifications:
-            try:
-                notifier.notify(message)
-            except Exception:
-                logger.exception("发送桌面通知失败")
+            notify_safely(notifier, message)
         return 1
 
     recorder = recorder_factory(config)

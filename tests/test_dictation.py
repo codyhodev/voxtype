@@ -134,6 +134,18 @@ class FakeNotifier:
             raise self.error
 
 
+class BlockingNotifier(FakeNotifier):
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
+
+    def notify(self, message: str) -> None:
+        self.messages.append(message)
+        self.started.set()
+        self.release.wait(timeout=5)
+
+
 def _utterance(
     tmp_path: Path, *, duration: float = 1.0, silent: bool = False, name: str = "utterance.wav"
 ) -> Utterance:
@@ -464,7 +476,7 @@ def test_clipboard_write_failure_notifies_and_skips_ready_and_paste(tmp_path: Pa
 
     assert clipboard.ready_calls == 0
     assert paster.shortcuts == []
-    assert notifier.messages == ["粘贴失败：wl-copy 失败"]
+    assert notifier.messages == ["剪贴板写入失败：wl-copy 失败"]
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
@@ -487,7 +499,7 @@ def test_clipboard_readiness_failure_skips_paste_and_returns_to_idle(tmp_path: P
     assert clipboard.writes == ["你好"]
     assert clipboard.ready_calls == 1
     assert paster.shortcuts == []
-    assert notifier.messages == ["粘贴失败：剪贴板未就绪"]
+    assert notifier.messages == ["剪贴板就绪失败：剪贴板未就绪"]
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
@@ -533,6 +545,59 @@ def test_notifications_disabled_suppresses_all_failure_notifications(tmp_path: P
 
         assert notifier.messages == [], name
         assert _state(service) is DictationState.IDLE, name
+
+
+def test_session_returns_idle_before_slow_failure_notification_finishes(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    notifier = BlockingNotifier()
+    service = DictationService(
+        FakeRecorder(utterance),
+        FakeTranscriber(RuntimeError("model failed")),
+        FakeClipboard(),
+        FakePaster(),
+        notifier=notifier,
+    )
+
+    async def scenario() -> None:
+        await service.toggle()
+        await service.toggle()
+        await asyncio.to_thread(notifier.started.wait, 5)
+        assert _state(service) is DictationState.IDLE
+        notifier.release.set()
+        await service.wait_until_idle()
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        notifier.release.set()
+
+    assert notifier.messages == ["转写失败：model failed"]
+
+
+def test_start_failure_returns_idle_before_slow_notification_finishes(tmp_path: Path) -> None:
+    recorder = FakeRecorder(_utterance(tmp_path), start_error=RuntimeError("no microphone"))
+    notifier = BlockingNotifier()
+    service = DictationService(
+        recorder,
+        FakeTranscriber(),
+        FakeClipboard(),
+        FakePaster(),
+        notifier=notifier,
+    )
+
+    async def scenario() -> None:
+        toggle_task = asyncio.create_task(service.toggle())
+        await asyncio.to_thread(notifier.started.wait, 5)
+        assert _state(service) is DictationState.IDLE
+        notifier.release.set()
+        await toggle_task
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        notifier.release.set()
+
+    assert notifier.messages == ["录音失败：no microphone"]
 
 
 def test_notification_adapter_failure_does_not_crash_session(tmp_path: Path) -> None:

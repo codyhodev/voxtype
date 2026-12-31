@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from typing import Protocol
 
 from dbus_next.aio.message_bus import MessageBus
@@ -9,6 +10,8 @@ NOTIFICATION_DESTINATION = "org.freedesktop.Notifications"
 NOTIFICATION_PATH = "/org/freedesktop/Notifications"
 NOTIFICATION_INTERFACE = "org.freedesktop.Notifications"
 NOTIFICATION_TIMEOUT_SECONDS = 5.0
+
+logger = logging.getLogger(__name__)
 
 
 class Notifier(Protocol):
@@ -35,34 +38,45 @@ class FreedesktopNotifier:
         )
 
 
+def notify_safely(notifier: Notifier, message: str) -> None:
+    try:
+        notifier.notify(message)
+    except Exception:
+        logger.exception("发送桌面通知失败：%s", message)
+
+
 async def _send_notification(
     message: str,
     *,
     bus_address: str | None,
     timeout: float,
 ) -> None:
+    try:
+        await asyncio.wait_for(
+            _send_notification_once(message, bus_address=bus_address),
+            timeout=timeout,
+        )
+    except TimeoutError as exc:
+        raise RuntimeError("发送桌面通知超时") from exc
+
+
+async def _send_notification_once(message: str, *, bus_address: str | None) -> None:
     if bus_address is None:
         bus = MessageBus()
     else:
         bus = MessageBus(bus_address=bus_address)
-    bus = await bus.connect()
     try:
-        try:
-            reply = await asyncio.wait_for(
-                bus.call(
-                    Message(
-                        destination=NOTIFICATION_DESTINATION,
-                        path=NOTIFICATION_PATH,
-                        interface=NOTIFICATION_INTERFACE,
-                        member="Notify",
-                        signature="susssasa{sv}i",
-                        body=["voxtype", 0, "", "voxtype", message, [], {}, -1],
-                    )
-                ),
-                timeout=timeout,
+        bus = await bus.connect()
+        reply = await bus.call(
+            Message(
+                destination=NOTIFICATION_DESTINATION,
+                path=NOTIFICATION_PATH,
+                interface=NOTIFICATION_INTERFACE,
+                member="Notify",
+                signature="susssasa{sv}i",
+                body=["voxtype", 0, "", "voxtype", message, [], {}, -1],
             )
-        except TimeoutError as exc:
-            raise RuntimeError("发送桌面通知超时") from exc
+        )
     finally:
         bus.disconnect()  # type: ignore[no-untyped-call]
     if reply is None:

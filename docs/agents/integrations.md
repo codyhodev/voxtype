@@ -21,7 +21,7 @@
 ## `wl-copy`
 
 - 真实 `wl-copy` 会 fork 后台进程继续持有继承的 stdout/stderr；如果以管道捕获输出（例如 `capture_output=True`），`subprocess.run` 可能等待子进程关闭 fd 而挂起。
-- `src/voxtype/clipboard.py` 因此把 `stdout` 与 `stderr` 设为 `subprocess.DEVNULL`，并在 `-c` 失败时抛出 `RuntimeError`。
+- `src/voxtype/clipboard.py` 因此把 `stdout` 与 `stderr` 设为 `subprocess.DEVNULL`，并在清空或写入剪贴板失败时抛出 `RuntimeError`。
 - `WlClipboard.write()` 在写入新**转写文本**前先执行 `wl-copy --clear` 清空旧选区，避免旧剪贴板内容恰好与新文本相同时被误判为已就绪。
 - `wl-copy` 父进程可能在后台子进程真正取得 Wayland selection 之前就退出；`WlClipboard.wait_until_ready(text)` 通过轮询 `wl-paste --no-newline` 并比对输出确认新**转写文本**已成为当前剪贴板内容，超时或缺少 `wl-paste` 时抛出 `RuntimeError`，轮询的单次超时不会超过整体期限。
 - 契约测试的假 `wl-copy` 会 fork 一个短暂持有输出 fd 的子进程，见 `tests/test_clipboard.py` 的 `test_wl_clipboard_does_not_wait_for_wl_copy_background_process`。
@@ -34,8 +34,8 @@
 
 ## Freedesktop 桌面通知（`org.freedesktop.Notifications`）
 
-- `src/voxtype/notifications.py` 定义 `Notifier.notify(message)` 端口与 `FreedesktopNotifier` 适配器；适配器使用 `dbus-next` 的异步 `MessageBus`，在同步方法内通过 `asyncio.run()` 调用 `org.freedesktop.Notifications.Notify`，签名固定为 `susssasa{sv}i`（`app_name="voxtype"`、`summary="voxtype"`、正文为错误信息、无动作、`expire_timeout=-1`），并设置超时。
-- `DictationService` 在录音启动/停止、**转写**、剪贴板写入/就绪或粘贴失败时通过 `Notifier` 发送阶段化错误信息；`notifications: false` 时抑制通知，空**语音片段**与空**转写文本**不发送通知。通知发送失败只记录日志，不影响 daemon 回到空闲态。
+- `src/voxtype/notifications.py` 定义 `Notifier.notify(message)` 端口与 `FreedesktopNotifier` 适配器；适配器使用 `dbus-next` 的异步 `MessageBus`，在同步方法内通过 `asyncio.run()` 调用 `org.freedesktop.Notifications.Notify`，签名固定为 `susssasa{sv}i`（`app_name="voxtype"`、`summary="voxtype"`、正文为错误信息、无动作、`expire_timeout=-1`），超时覆盖 D-Bus 连接与调用；`notify_safely()` 统一吞掉通知失败并记录日志。
+- `DictationService` 在录音启动/停止、**转写**、剪贴板写入、剪贴板就绪或粘贴失败时发送对应阶段的错误信息；失败时先回到空闲态并清理**语音片段**，再发送通知；`notifications: false` 时抑制通知，空**语音片段**与空**转写文本**不发送通知。
 - `_handle_daemon` 在模型加载失败时按 `notifications` 配置发送通知，然后仍以非零状态退出。
 - 测试使用 fake `Notifier`；`tests/test_notifications.py` 在私有 `dbus-daemon` session bus 上导出假的 `org.freedesktop.Notifications` 服务验证适配器契约，不依赖真实桌面通知服务。
 

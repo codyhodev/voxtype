@@ -131,3 +131,27 @@ def test_freedesktop_notifier_raises_when_notification_service_is_missing(
 ) -> None:
     with pytest.raises(RuntimeError):
         FreedesktopNotifier(bus_address=session_bus_address, timeout=1.0).notify("转写失败")
+
+
+def test_freedesktop_notifier_timeout_covers_connection_phase(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    disconnected = False
+
+    class HangingBus:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        async def connect(self) -> None:
+            await asyncio.Event().wait()
+
+        def disconnect(self) -> None:
+            nonlocal disconnected
+            disconnected = True
+
+    monkeypatch.setattr("voxtype.notifications.MessageBus", HangingBus)
+
+    with pytest.raises(RuntimeError, match="超时"):
+        FreedesktopNotifier(timeout=0.05).notify("转写失败")
+
+    assert disconnected is True
