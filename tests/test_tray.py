@@ -414,13 +414,26 @@ def test_daemon_without_sni_host_serves_toggle_and_registers_when_host_appears(
     assert service.quit_count == 1
 
 
-def test_tray_quit_cancels_active_recording_and_releases_dbus_names(
-    session_bus_address: str, tmp_path: Path
+_DICTATION_STATES = [
+    pytest.param(DictationState.IDLE, id="idle"),
+    pytest.param(DictationState.RECORDING, id="recording"),
+    pytest.param(DictationState.TRANSCRIBING, id="transcribing"),
+    pytest.param(DictationState.PASTING, id="pasting"),
+]
+
+
+@pytest.mark.parametrize("state", _DICTATION_STATES)
+def test_tray_quit_cancels_active_dictation_and_releases_dbus_names(
+    session_bus_address: str, tmp_path: Path, state: DictationState
 ) -> None:
-    utterance_path = tmp_path / "recording.wav"
+    utterance_path = tmp_path / f"{state.value}.wav"
     utterance_path.write_bytes(b"RIFF")
     recorder = _Recorder(Utterance(utterance_path, 1.0, False))
-    service = DictationService(recorder, _Transcriber(), _Clipboard(), _Paster())
+    transcriber = _Transcriber()
+    transcriber.release.set()
+    paster = _Paster()
+    paster.release.set()
+    service = DictationService(recorder, transcriber, _Clipboard(), paster)
     watcher = FakeStatusNotifierWatcher()
 
     async def scenario() -> None:
@@ -435,19 +448,29 @@ def test_tray_quit_cancels_active_recording_and_releases_dbus_names(
         try:
             await _wait_for(lambda: bool(watcher.items))
             item_name = watcher.items[0]
-            await service.toggle()
-            assert _dictation_state(service) is DictationState.RECORDING
+            await _prepare_dictation_state(
+                state,
+                service,
+                transcriber=transcriber,
+                paster=paster,
+            )
 
             await _click_menu_item(client_bus, item_name, "退出")
+            if state is DictationState.PASTING:
+                paster.release.set()
             restart_requested = await asyncio.wait_for(daemon_task, timeout=5)
 
             assert restart_requested is False
             assert _dictation_state(service) is DictationState.IDLE
-            assert recorder.cancel_count == 1
-            assert not utterance_path.exists()
+            if state is DictationState.RECORDING:
+                assert recorder.cancel_count == 1
+            if state is not DictationState.IDLE:
+                assert not utterance_path.exists()
             assert not await _name_has_owner(client_bus, DBUS_SERVICE_NAME)
             assert not await _name_has_owner(client_bus, item_name)
         finally:
+            transcriber.release.set()
+            paster.release.set()
             if not daemon_task.done():
                 daemon_task.cancel()
                 await asyncio.gather(daemon_task, return_exceptions=True)
@@ -457,19 +480,18 @@ def test_tray_quit_cancels_active_recording_and_releases_dbus_names(
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize("state", ["idle", "recording", "transcribing", "pasting"])
+@pytest.mark.parametrize("state", _DICTATION_STATES)
 def test_tray_restart_cancels_active_dictation_and_releases_dbus_names(
-    session_bus_address: str, tmp_path: Path, state: str
+    session_bus_address: str, tmp_path: Path, state: DictationState
 ) -> None:
-    utterance_path = tmp_path / f"{state}.wav"
+    utterance_path = tmp_path / f"{state.value}.wav"
     utterance_path.write_bytes(b"RIFF")
     recorder = _Recorder(Utterance(utterance_path, 1.0, False))
     transcriber = _Transcriber()
     transcriber.release.set()
-    clipboard = _Clipboard()
     paster = _Paster()
     paster.release.set()
-    service = DictationService(recorder, transcriber, clipboard, paster)
+    service = DictationService(recorder, transcriber, _Clipboard(), paster)
     watcher = FakeStatusNotifierWatcher()
 
     async def scenario() -> None:
@@ -492,15 +514,15 @@ def test_tray_restart_cancels_active_dictation_and_releases_dbus_names(
             )
 
             await _click_menu_item(client_bus, item_name, "重启")
-            if state == "pasting":
+            if state is DictationState.PASTING:
                 paster.release.set()
             restart_requested = await asyncio.wait_for(daemon_task, timeout=5)
 
             assert restart_requested is True
             assert _dictation_state(service) is DictationState.IDLE
-            if state == "recording":
+            if state is DictationState.RECORDING:
                 assert recorder.cancel_count == 1
-            if state != "idle":
+            if state is not DictationState.IDLE:
                 assert not utterance_path.exists()
             assert not await _name_has_owner(client_bus, DBUS_SERVICE_NAME)
             assert not await _name_has_owner(client_bus, item_name)
@@ -517,23 +539,23 @@ def test_tray_restart_cancels_active_dictation_and_releases_dbus_names(
 
 
 async def _prepare_dictation_state(
-    state: str,
+    state: DictationState,
     service: DictationService,
     *,
     transcriber: _Transcriber,
     paster: _Paster,
 ) -> None:
-    if state == "idle":
+    if state is DictationState.IDLE:
         return
     await service.toggle()
-    if state == "recording":
+    if state is DictationState.RECORDING:
         return
-    if state == "transcribing":
+    if state is DictationState.TRANSCRIBING:
         transcriber.release.clear()
     else:
         paster.release.clear()
     await service.toggle()
-    if state == "transcribing":
+    if state is DictationState.TRANSCRIBING:
         await asyncio.to_thread(transcriber.started.wait, 5)
         assert _dictation_state(service) is DictationState.TRANSCRIBING
         return

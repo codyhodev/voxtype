@@ -41,7 +41,7 @@ def _default_toggle_client() -> None:
 
 
 def _default_process_restarter() -> None:
-    os.execv(sys.executable, [sys.executable, *sys.argv])
+    os.execv(sys.executable, [sys.executable, "-m", "voxtype", "daemon"])
 
 
 def _default_daemon_runner(

@@ -518,7 +518,7 @@ def test_daemon_restart_default_adapter_reexecs_current_process(
     )
 
     assert exit_code == 0
-    assert exec_calls == [(sys.executable, [sys.executable, *sys.argv])]
+    assert exec_calls == [(sys.executable, [sys.executable, "-m", "voxtype", "daemon"])]
 
 
 def test_daemon_quit_does_not_invoke_process_restart_adapter(
