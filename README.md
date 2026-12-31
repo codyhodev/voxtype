@@ -184,7 +184,7 @@ ui_language: zh
 | `language` | `auto` | 转写语言，`auto` 表示自动判断，也可固定为指定语言。 |
 | `audio_target` | `auto` | PipeWire 采集目标，`auto` 表示自动选择音频源。 |
 | `notifications` | `true` | 是否在模型加载、录音、**转写**或粘贴失败时通过 `org.freedesktop.Notifications` 发送桌面通知；设为 `false` 时抑制所有错误通知。空**语音片段**与空**转写文本**始终保持静默。 |
-| `ui_language` | `zh` | 托盘右键菜单语言，支持 `zh`（“退出”/“重启”）与 `en`（“Quit”/“Restart”）。 |
+| `ui_language` | `zh` | 托盘右键菜单语言，支持 `zh`（“退出”/“重启”）与 `en`（“Quit”/“Restart”）；其他值会在 `init`/`daemon` 读取配置时报告配置错误。 |
 
 ## 错误通知
 

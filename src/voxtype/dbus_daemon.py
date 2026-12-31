@@ -9,7 +9,8 @@ from dbus_next.constants import MessageType
 from dbus_next.message import Message
 from dbus_next.service import ServiceInterface, method
 
-from voxtype.dictation import DictationService
+from voxtype.dictation import DictationState, StateListener
+from voxtype.i18n import UiLanguage
 from voxtype.tray import SniTray, tray_state_for_dictation
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,11 @@ class ToggleTarget(Protocol):
 
 
 class DaemonTarget(ToggleTarget, Protocol):
+    @property
+    def state(self) -> DictationState: ...
+
+    def add_state_listener(self, listener: StateListener) -> Callable[[], None]: ...
+
     async def quit(self) -> None: ...
 
 
@@ -31,13 +37,25 @@ class VoxtypeInterface(ServiceInterface):
     def __init__(self, service: ToggleTarget) -> None:
         super().__init__(DBUS_INTERFACE)
         self._service = service
+        self._closed = False
         self._toggle_tasks: set[asyncio.Task[None]] = set()
 
     @method()  # type: ignore[untyped-decorator]
     async def Toggle(self) -> None:
+        if self._closed:
+            logger.debug("daemon 正在关闭，忽略 Toggle 调用")
+            return
         task = asyncio.create_task(self._run_toggle())
         self._toggle_tasks.add(task)
         task.add_done_callback(self._toggle_tasks.discard)
+
+    async def close(self) -> None:
+        self._closed = True
+        tasks = list(self._toggle_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _run_toggle(self) -> None:
         try:
@@ -46,11 +64,14 @@ class VoxtypeInterface(ServiceInterface):
             logger.exception("处理 Toggle 调用失败")
 
 
-async def start_daemon_bus(service: ToggleTarget, *, bus_address: str | None = None) -> MessageBus:
+async def start_daemon_bus(
+    service: ToggleTarget, *, bus_address: str | None = None
+) -> tuple[MessageBus, VoxtypeInterface]:
     bus = await _connect(bus_address)
-    bus.export(DBUS_OBJECT_PATH, VoxtypeInterface(service))
+    interface = VoxtypeInterface(service)
+    bus.export(DBUS_OBJECT_PATH, interface)
     await bus.request_name(DBUS_SERVICE_NAME)
-    return bus
+    return bus, interface
 
 
 async def send_toggle(*, bus_address: str | None = None) -> None:
@@ -78,7 +99,7 @@ async def run_daemon(
     *,
     bus_address: str | None = None,
     stop_event: asyncio.Event | None = None,
-    ui_language: str = "zh",
+    ui_language: UiLanguage = "zh",
 ) -> bool:
     stop = stop_event or asyncio.Event()
     restart_requested = False
@@ -93,13 +114,11 @@ async def run_daemon(
         on_quit=stop.set,
         on_restart=request_restart,
     )
-    bus = await start_daemon_bus(service, bus_address=bus_address)
-    remove_listener: Callable[[], None] | None = None
-    if isinstance(service, DictationService):
-        tray.set_state(tray_state_for_dictation(service.state))
-        remove_listener = service.add_state_listener(
-            lambda state: tray.set_state(tray_state_for_dictation(state))
-        )
+    bus, interface = await start_daemon_bus(service, bus_address=bus_address)
+    tray.set_state(tray_state_for_dictation(service.state))
+    remove_listener = service.add_state_listener(
+        lambda state: tray.set_state(tray_state_for_dictation(state))
+    )
     try:
         await tray.start(bus)
     except Exception:
@@ -126,8 +145,15 @@ async def run_daemon(
     finally:
         for sig in registered_signals:
             loop.remove_signal_handler(sig)
-        if remove_listener is not None:
-            remove_listener()
+        try:
+            bus.unexport(DBUS_OBJECT_PATH, interface)
+        except Exception:
+            logger.debug("注销 daemon D-Bus 对象失败", exc_info=True)
+        try:
+            await interface.close()
+        except Exception:
+            logger.exception("关闭 D-Bus 接口失败")
+        remove_listener()
         try:
             await tray.stop()
         except Exception:

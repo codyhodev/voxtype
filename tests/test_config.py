@@ -68,3 +68,11 @@ def test_load_config_reads_custom_values(tmp_path: Path) -> None:
         notifications=False,
         ui_language="en",
     )
+
+
+def test_load_config_rejects_unknown_ui_language(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("ui_language: ja\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="ui_language"):
+        load_config(config_path)

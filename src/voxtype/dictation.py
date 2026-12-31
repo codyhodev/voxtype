@@ -151,9 +151,6 @@ class DictationService:
             await task
         self._session_task = None
 
-    async def restart(self) -> None:
-        await self.quit()
-
     async def quit(self) -> None:
         if self._state is DictationState.RECORDING:
             try:

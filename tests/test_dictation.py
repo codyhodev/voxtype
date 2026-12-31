@@ -386,39 +386,6 @@ def test_quit_while_transcribing_discards_transcript_and_cleans_up(tmp_path: Pat
     assert not utterance.audio_path.exists()
 
 
-def test_restart_cancels_active_session_and_discards_utterance(tmp_path: Path) -> None:
-    utterance = _utterance(tmp_path)
-    transcriber = FakeTranscriber("你好")
-    transcriber.release.clear()
-    clipboard = FakeClipboard()
-    paster = FakePaster()
-    service = DictationService(
-        FakeRecorder(utterance),
-        transcriber,
-        clipboard,
-        paster,
-    )
-
-    async def scenario() -> None:
-        await service.toggle()
-        await service.toggle()
-        await asyncio.to_thread(transcriber.started.wait, 5)
-        assert _state(service) is DictationState.TRANSCRIBING
-
-        await service.restart()
-
-        assert _state(service) is DictationState.IDLE
-        assert not utterance.audio_path.exists()
-
-    try:
-        asyncio.run(scenario())
-    finally:
-        transcriber.release.set()
-
-    assert clipboard.writes == []
-    assert paster.shortcuts == []
-
-
 def test_quit_while_stopping_recording_cleans_up_utterance(tmp_path: Path) -> None:
     utterance = _utterance(tmp_path)
     stop_release = threading.Event()

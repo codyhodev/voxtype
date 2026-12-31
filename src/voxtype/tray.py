@@ -1,5 +1,3 @@
-# mypy: disable-error-code="name-defined,valid-type"
-# ruff: noqa: F821, F722
 import asyncio
 import logging
 import os
@@ -15,6 +13,7 @@ from dbus_next.service import ServiceInterface, dbus_property, method, signal
 from dbus_next.signature import Variant
 
 from voxtype.dictation import DictationState
+from voxtype.i18n import UiLanguage, menu_labels
 
 logger = logging.getLogger(__name__)
 
@@ -89,55 +88,63 @@ class StatusNotifierItem(ServiceInterface):
         self._state = TrayState.IDLE
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def Category(self) -> "s":
+    def Category(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return "ApplicationStatus"
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def Id(self) -> "s":
+    def Id(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return "voxtype"
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def Title(self) -> "s":
+    def Title(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return "voxtype"
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def Status(self) -> "s":
+    def Status(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return "Active"
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def WindowId(self) -> "i":
+    def WindowId(self) -> "i":  # type: ignore[name-defined]  # noqa: F821
         return 0
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def IconName(self) -> "s":
+    def IconName(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return ICON_NAMES[self._state]
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def IconPixmap(self) -> "a(iiay)":
+    def IconPixmap(
+        self,
+    ) -> "a(iiay)":  # type: ignore[valid-type]  # noqa: F821, F722
         return _icon_pixmaps(self._state)
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def OverlayIconName(self) -> "s":
+    def OverlayIconName(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return ""
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def OverlayIconPixmap(self) -> "a(iiay)":
+    def OverlayIconPixmap(
+        self,
+    ) -> "a(iiay)":  # type: ignore[valid-type]  # noqa: F821, F722
         return []
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def AttentionIconName(self) -> "s":
+    def AttentionIconName(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return ""
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def AttentionIconPixmap(self) -> "a(iiay)":
+    def AttentionIconPixmap(
+        self,
+    ) -> "a(iiay)":  # type: ignore[valid-type]  # noqa: F821, F722
         return []
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def AttentionMovieName(self) -> "s":
+    def AttentionMovieName(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return ""
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def ToolTip(self) -> "(sa(iiay)ss)":
+    def ToolTip(
+        self,
+    ) -> "(sa(iiay)ss)":  # type: ignore[valid-type]  # noqa: F821, F722
         return [
             ICON_NAMES[self._state],
             _icon_pixmaps(self._state),
@@ -146,27 +153,43 @@ class StatusNotifierItem(ServiceInterface):
         ]
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def ItemIsMenu(self) -> "b":
+    def ItemIsMenu(self) -> "b":  # type: ignore[name-defined]  # noqa: F821
         return False
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def Menu(self) -> "o":
+    def Menu(self) -> "o":  # type: ignore[name-defined]  # noqa: F821
         return SNI_MENU_PATH
 
     @method()  # type: ignore[untyped-decorator]
-    def ContextMenu(self, x: "i", y: "i") -> None:
+    def ContextMenu(
+        self,
+        x: "i",  # type: ignore[name-defined]  # noqa: F821
+        y: "i",  # type: ignore[name-defined]  # noqa: F821
+    ) -> None:
         pass
 
     @method()  # type: ignore[untyped-decorator]
-    def Activate(self, x: "i", y: "i") -> None:
+    def Activate(
+        self,
+        x: "i",  # type: ignore[name-defined]  # noqa: F821
+        y: "i",  # type: ignore[name-defined]  # noqa: F821
+    ) -> None:
         pass
 
     @method()  # type: ignore[untyped-decorator]
-    def SecondaryActivate(self, x: "i", y: "i") -> None:
+    def SecondaryActivate(
+        self,
+        x: "i",  # type: ignore[name-defined]  # noqa: F821
+        y: "i",  # type: ignore[name-defined]  # noqa: F821
+    ) -> None:
         pass
 
     @method()  # type: ignore[untyped-decorator]
-    def Scroll(self, delta: "i", orientation: "s") -> None:
+    def Scroll(
+        self,
+        delta: "i",  # type: ignore[name-defined]  # noqa: F821
+        orientation: "s",  # type: ignore[name-defined]  # noqa: F821
+    ) -> None:
         pass
 
     @signal()  # type: ignore[untyped-decorator]
@@ -209,19 +232,21 @@ class TrayMenu(ServiceInterface):
         self._revision = 1
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def Version(self) -> "u":
+    def Version(self) -> "u":  # type: ignore[name-defined]  # noqa: F821
         return 3
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def Status(self) -> "s":
+    def Status(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return "normal"
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def TextDirection(self) -> "s":
+    def TextDirection(self) -> "s":  # type: ignore[name-defined]  # noqa: F821
         return "ltr"
 
     @dbus_property(access=PropertyAccess.READ)  # type: ignore[untyped-decorator]
-    def IconThemePath(self) -> "as":
+    def IconThemePath(
+        self,
+    ) -> "as":  # type: ignore[valid-type]  # noqa: F821, F722
         return []
 
     def _item_properties(self, item_id: int) -> dict[str, Variant]:
@@ -267,12 +292,19 @@ class TrayMenu(ServiceInterface):
 
     @method()  # type: ignore[untyped-decorator]
     def GetLayout(
-        self, parent_id: "i", recursion_depth: "i", property_names: "as"
-    ) -> "u(ia{sv}av)":
+        self,
+        parent_id: "i",  # type: ignore[name-defined]  # noqa: F821
+        recursion_depth: "i",  # type: ignore[name-defined]  # noqa: F821
+        property_names: "as",  # type: ignore[valid-type]  # noqa: F821, F722
+    ) -> "u(ia{sv}av)":  # type: ignore[valid-type]  # noqa: F821, F722
         return [self._revision, self._layout(parent_id, recursion_depth, list(property_names))]
 
     @method()  # type: ignore[untyped-decorator]
-    def GetGroupProperties(self, ids: "ai", property_names: "as") -> "a(ia{sv})":
+    def GetGroupProperties(
+        self,
+        ids: "ai",  # type: ignore[name-defined]  # noqa: F821
+        property_names: "as",  # type: ignore[valid-type]  # noqa: F821, F722
+    ) -> "a(ia{sv})":  # type: ignore[valid-type]  # noqa: F821, F722
         target_ids = list(ids) if ids else [MENU_ROOT_ID, MENU_QUIT_ID, MENU_RESTART_ID]
         return [
             [item_id, self._filtered_properties(item_id, list(property_names))]
@@ -281,7 +313,11 @@ class TrayMenu(ServiceInterface):
         ]
 
     @method()  # type: ignore[untyped-decorator]
-    def GetProperty(self, item_id: "i", name: "s") -> "v":
+    def GetProperty(
+        self,
+        item_id: "i",  # type: ignore[name-defined]  # noqa: F821
+        name: "s",  # type: ignore[name-defined]  # noqa: F821
+    ) -> "v":  # type: ignore[name-defined]  # noqa: F821
         properties = self._item_properties(item_id)
         if name not in properties:
             raise DBusError(  # type: ignore[no-untyped-call]
@@ -291,7 +327,13 @@ class TrayMenu(ServiceInterface):
         return properties[name]
 
     @method()  # type: ignore[untyped-decorator]
-    def Event(self, item_id: "i", event_id: "s", data: "v", timestamp: "u") -> None:
+    def Event(
+        self,
+        item_id: "i",  # type: ignore[name-defined]  # noqa: F821
+        event_id: "s",  # type: ignore[name-defined]  # noqa: F821
+        data: "v",  # type: ignore[name-defined]  # noqa: F821
+        timestamp: "u",  # type: ignore[name-defined]  # noqa: F821
+    ) -> None:
         if event_id != "clicked":
             return
         callback: Callable[[], None] | None = None
@@ -307,30 +349,30 @@ class TrayMenu(ServiceInterface):
             logger.exception("执行托盘菜单动作失败")
 
     @method()  # type: ignore[untyped-decorator]
-    def AboutToShow(self, item_id: "i") -> "b":
+    def AboutToShow(
+        self,
+        item_id: "i",  # type: ignore[name-defined]  # noqa: F821
+    ) -> "b":  # type: ignore[name-defined]  # noqa: F821
         return False
 
     @method()  # type: ignore[untyped-decorator]
-    def AboutToShowGroup(self, ids: "ai") -> "aiai":
+    def AboutToShowGroup(
+        self,
+        ids: "ai",  # type: ignore[name-defined]  # noqa: F821
+    ) -> "aiai":  # type: ignore[name-defined]  # noqa: F821
         return [[], []]
-
-
-def _menu_labels(ui_language: str) -> tuple[str, str]:
-    if ui_language == "en":
-        return "Quit", "Restart"
-    return "退出", "重启"
 
 
 class SniTray:
     def __init__(
         self,
         *,
-        ui_language: str = "zh",
+        ui_language: UiLanguage = "zh",
         on_quit: Callable[[], None] | None = None,
         on_restart: Callable[[], None] | None = None,
     ) -> None:
         self._item = StatusNotifierItem()
-        quit_label, restart_label = _menu_labels(ui_language)
+        quit_label, restart_label = menu_labels(ui_language)
         self._menu = TrayMenu(
             quit_label=quit_label,
             restart_label=restart_label,
@@ -354,9 +396,9 @@ class SniTray:
         bus.export(SNI_ITEM_PATH, self._item)
         bus.export(SNI_MENU_PATH, self._menu)
         await bus.request_name(self._item_service_name)
-        await self._watch_watcher_name()
         bus.add_message_handler(self._handle_bus_message)
         self._message_handler_added = True
+        await self._watch_watcher_name()
         await self._register()
 
     async def stop(self) -> None:
@@ -401,37 +443,28 @@ class SniTray:
         bus = self._bus
         if bus is None:
             return
-        try:
-            await bus.call(
-                Message(
-                    destination=DBUS_SERVICE,
-                    path=DBUS_PATH,
-                    interface=DBUS_INTERFACE,
-                    member="AddMatch",
-                    signature="s",
-                    body=[self._watcher_match_rule()],
-                )
-            )
-        except Exception as exc:
-            logger.debug("监听 SNI host 名称变化失败：%s", exc)
-            return
-        self._watcher_watch_added = True
+        self._watcher_watch_added = await self._update_watcher_match(bus, "AddMatch")
 
     async def _unwatch_watcher_name(self, bus: MessageBus) -> None:
         self._watcher_watch_added = False
+        await self._update_watcher_match(bus, "RemoveMatch")
+
+    async def _update_watcher_match(self, bus: MessageBus, member: str) -> bool:
         try:
             await bus.call(
                 Message(
                     destination=DBUS_SERVICE,
                     path=DBUS_PATH,
                     interface=DBUS_INTERFACE,
-                    member="RemoveMatch",
+                    member=member,
                     signature="s",
                     body=[self._watcher_match_rule()],
                 )
             )
         except Exception as exc:
-            logger.debug("取消监听 SNI host 名称变化失败：%s", exc)
+            logger.debug("更新 SNI host 名称监听失败（%s）：%s", member, exc)
+            return False
+        return True
 
     def _handle_bus_message(self, message: Message) -> None:
         if (

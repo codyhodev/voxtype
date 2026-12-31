@@ -11,6 +11,7 @@ from voxtype.config import Config, load_config, write_default_config_if_missing
 from voxtype.dbus_daemon import run_daemon, send_toggle
 from voxtype.dependencies import DependencyChecker, SystemDependencyChecker
 from voxtype.dictation import Clipboard, DictationService, Recorder, Transcriber
+from voxtype.i18n import UiLanguage
 from voxtype.models import ModelScopeModelStore, ModelStore
 from voxtype.notifications import FreedesktopNotifier, Notifier, notify_safely
 from voxtype.paste import Paster, YdotoolPaster, parse_shortcut
@@ -47,7 +48,7 @@ def _default_process_restarter() -> None:
 def _default_daemon_runner(
     service: DictationService,
     *,
-    ui_language: str = "zh",
+    ui_language: UiLanguage = "zh",
     process_restarter: ProcessRestarter | None = None,
 ) -> int:
     restarter = process_restarter or _default_process_restarter
@@ -125,7 +126,11 @@ def _handle_init(
     else:
         print(f"配置文件已存在，未覆盖：{config_path}")
 
-    config = load_config(config_path)
+    try:
+        config = load_config(config_path)
+    except Exception as exc:
+        print(f"读取配置失败：{exc}", file=sys.stderr)
+        return 1
     model_ready = False
     try:
         model_path = model_store.download(config.model)

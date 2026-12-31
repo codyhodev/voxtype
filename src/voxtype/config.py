@@ -4,6 +4,8 @@ from pathlib import Path
 
 import yaml
 
+from voxtype.i18n import UiLanguage, parse_ui_language
+
 DEFAULT_PASTE_SHORTCUT = "ctrl+shift+v"
 
 
@@ -15,7 +17,10 @@ class Config:
     language: str = "auto"
     audio_target: str = "auto"
     notifications: bool = True
-    ui_language: str = "zh"
+    ui_language: UiLanguage = "zh"
+
+    def __post_init__(self) -> None:
+        parse_ui_language(self.ui_language)
 
 
 def default_config_path() -> Path:

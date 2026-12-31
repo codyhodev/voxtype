@@ -9,6 +9,7 @@ from voxtype.cli import build_parser, main
 from voxtype.config import Config
 from voxtype.dependencies import REQUIRED_DEPENDENCIES, Dependency
 from voxtype.dictation import DictationService, DictationState, Utterance
+from voxtype.i18n import UiLanguage
 from voxtype.paste import PasteShortcut, parse_shortcut
 
 
@@ -84,6 +85,29 @@ def test_init_downloads_model_from_existing_config(
 
     assert exit_code == 0
     assert store.downloaded == ["custom/model"]
+
+
+def test_init_reports_invalid_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("ui_language: ja\n", encoding="utf-8")
+    store = FakeModelStore()
+
+    exit_code = main(
+        ["init"],
+        dependency_checker=FakeDependencyChecker(),
+        model_store=store,
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code != 0
+    assert "读取配置失败" in captured.err
+    assert "ui_language" in captured.err
+    assert store.downloaded == []
 
 
 def test_init_reports_model_download_failure(
@@ -463,7 +487,7 @@ def test_daemon_restart_invokes_injected_process_restart_adapter(
         *,
         bus_address: str | None = None,
         stop_event: asyncio.Event | None = None,
-        ui_language: str = "zh",
+        ui_language: UiLanguage = "zh",
     ) -> bool:
         events.append(f"run:{ui_language}")
         return True
@@ -497,7 +521,7 @@ def test_daemon_restart_default_adapter_reexecs_current_process(
         *,
         bus_address: str | None = None,
         stop_event: asyncio.Event | None = None,
-        ui_language: str = "zh",
+        ui_language: UiLanguage = "zh",
     ) -> bool:
         return True
 
@@ -535,7 +559,7 @@ def test_daemon_quit_does_not_invoke_process_restart_adapter(
         *,
         bus_address: str | None = None,
         stop_event: asyncio.Event | None = None,
-        ui_language: str = "zh",
+        ui_language: UiLanguage = "zh",
     ) -> bool:
         return False
 

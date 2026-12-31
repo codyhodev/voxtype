@@ -6,6 +6,7 @@ from collections.abc import Iterator
 import pytest
 from dbus_next.aio.message_bus import MessageBus
 
+from tests.fakes import FakeDictationService
 from voxtype.dbus_daemon import (
     DBUS_INTERFACE,
     DBUS_OBJECT_PATH,
@@ -34,18 +35,6 @@ def session_bus_address() -> Iterator[str]:
     finally:
         process.terminate()
         process.wait(timeout=5)
-
-
-class FakeDictationService:
-    def __init__(self) -> None:
-        self.toggle_count = 0
-        self.quit_count = 0
-
-    async def toggle(self) -> None:
-        self.toggle_count += 1
-
-    async def quit(self) -> None:
-        self.quit_count += 1
 
 
 async def _wait_for_toggle_count(service: FakeDictationService, expected: int) -> None:
@@ -108,6 +97,73 @@ def test_run_daemon_serves_toggle_until_stop_event(session_bus_address: str) -> 
 
     assert service.toggle_count == 1
     assert service.quit_count == 1
+
+
+def test_run_daemon_rejects_toggle_after_shutdown_begins(session_bus_address: str) -> None:
+    class BlockingQuitService(FakeDictationService):
+        def __init__(self) -> None:
+            super().__init__()
+            self.quit_started = asyncio.Event()
+            self.quit_release = asyncio.Event()
+
+        async def quit(self) -> None:
+            await super().quit()
+            self.quit_started.set()
+            await self.quit_release.wait()
+
+    async def scenario() -> None:
+        service = BlockingQuitService()
+        stop_event = asyncio.Event()
+        daemon_task = asyncio.create_task(
+            run_daemon(service, bus_address=session_bus_address, stop_event=stop_event)
+        )
+        try:
+            for _ in range(50):
+                try:
+                    await send_toggle(bus_address=session_bus_address)
+                    break
+                except RuntimeError:
+                    await asyncio.sleep(0.02)
+            else:
+                raise AssertionError("daemon 未在 session bus 上注册")
+            await _wait_for_toggle_count(service, 1)
+
+            stop_event.set()
+            await asyncio.wait_for(service.quit_started.wait(), timeout=5)
+            with pytest.raises(RuntimeError):
+                await send_toggle(bus_address=session_bus_address)
+            await asyncio.sleep(0.05)
+            assert service.toggle_count == 1
+
+            service.quit_release.set()
+            await asyncio.wait_for(daemon_task, timeout=5)
+        finally:
+            service.quit_release.set()
+            if not daemon_task.done():
+                daemon_task.cancel()
+                await asyncio.gather(daemon_task, return_exceptions=True)
+
+    asyncio.run(scenario())
+
+
+def test_interface_ignores_toggle_after_close(session_bus_address: str) -> None:
+    service = FakeDictationService()
+
+    async def scenario() -> None:
+        bus = await MessageBus(bus_address=session_bus_address).connect()
+        interface = VoxtypeInterface(service)
+        bus.export(DBUS_OBJECT_PATH, interface)
+        await bus.request_name(DBUS_SERVICE_NAME)
+        try:
+            await interface.close()
+            await send_toggle(bus_address=session_bus_address)
+            await asyncio.sleep(0.05)
+        finally:
+            bus.disconnect()  # type: ignore[no-untyped-call]
+
+    asyncio.run(scenario())
+
+    assert service.toggle_count == 0
 
 
 def test_interface_name_and_path_are_exposed(session_bus_address: str) -> None:
