@@ -106,7 +106,7 @@ dbus-send --session --type=method_call \
 除了 Python 与 `uv`，还需要准备以下系统组件：
 
 - **PipeWire**：提供 `pw-record`，用于录制语音片段。
-- **wl-clipboard**：提供 `wl-copy`，用于将转写文本写入 Wayland 剪贴板。
+- **wl-clipboard**：提供 `wl-copy` 与 `wl-paste`，分别用于将**转写文本**写入 Wayland 剪贴板，以及确认新**转写文本**已成为剪贴板内容后再触发粘贴；缺少 `wl-paste` 时无法确认剪贴板就绪，粘贴会失败。
 - **ydotool**：提供 `ydotool` 与 `ydotoold`，用于在剪贴板就绪后模拟配置的**粘贴快捷键**（默认 `Ctrl+Shift+V`）。
 - **`ydotoold` 守护进程与 `/dev/uinput` 权限**：使用前需确保当前用户可以读写 `/dev/uinput`，并已手动启动 `ydotoold`（例如执行 `ydotoold &`）。未启动 `ydotoold` 或权限不足时粘贴会失败，daemon 会记录日志并回到空闲态而不会崩溃。voxtype 不会自动启动、管理 `ydotoold` 或进行权限提权；`voxtype init` 只检查命令是否存在，不会校验守护进程是否运行或权限是否就绪。
 

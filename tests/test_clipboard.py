@@ -1,3 +1,4 @@
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -8,17 +9,39 @@ from voxtype.clipboard import WlClipboard
 
 
 def _install_fake_wl_copy(
-    tmp_path: Path, *, exit_code: int = 0, hold_open_seconds: float = 0.0
+    tmp_path: Path,
+    *,
+    exit_code: int = 0,
+    hold_open_seconds: float = 0.0,
+    defer_write_seconds: float = 0.0,
 ) -> Path:
     output = tmp_path / "clipboard.txt"
     script = tmp_path / "wl-copy"
     lines = [
         f"#!{sys.executable}",
         "import os, sys, time",
-        "data = sys.stdin.read()",
-        f"with open({str(output)!r}, 'w', encoding='utf-8') as f:",
-        "    f.write(data)",
+        "args = sys.argv[1:]",
+        "data = '' if '--clear' in args else sys.stdin.read()",
     ]
+    if defer_write_seconds > 0:
+        lines.extend(
+            [
+                "if '--clear' not in args:",
+                "    pid = os.fork()",
+                "    if pid == 0:",
+                f"        time.sleep({defer_write_seconds!r})",
+                f"        with open({str(output)!r}, 'w', encoding='utf-8') as f:",
+                "            f.write(data)",
+                "        os._exit(0)",
+                f"    sys.exit({exit_code})",
+            ]
+        )
+    lines.extend(
+        [
+            f"with open({str(output)!r}, 'w', encoding='utf-8') as f:",
+            "    f.write(data)",
+        ]
+    )
     if hold_open_seconds > 0:
         lines.extend(
             [
@@ -90,6 +113,37 @@ def _install_fake_wl_paste(tmp_path: Path, *, responses: list[tuple[int, str]]) 
     script.chmod(0o755)
 
 
+def test_wl_clipboard_clears_old_selection_before_writing_new_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = _install_fake_wl_copy(tmp_path, defer_write_seconds=1)
+    output.write_text("你好", encoding="utf-8")
+    script = tmp_path / "wl-paste"
+    script.write_text(
+        "\n".join(
+            [
+                f"#!{sys.executable}",
+                "import sys",
+                "from pathlib import Path",
+                f"path = Path({str(output)!r})",
+                "data = path.read_text(encoding='utf-8') if path.exists() else ''",
+                "if not data:",
+                "    sys.exit(1)",
+                "sys.stdout.write(data)",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    clipboard = WlClipboard(ready_timeout=0.05, poll_interval=0.01)
+    clipboard.write("你好")
+
+    with pytest.raises(RuntimeError):
+        clipboard.wait_until_ready("你好")
+
+
 def test_wl_clipboard_waits_until_new_text_is_in_clipboard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -118,3 +172,23 @@ def test_wl_clipboard_raises_when_wl_paste_is_missing(
 
     with pytest.raises(RuntimeError):
         WlClipboard(ready_timeout=0.05, poll_interval=0.01).wait_until_ready("你好")
+
+
+def test_wl_clipboard_poll_timeout_does_not_exceed_ready_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timeouts: list[float] = []
+
+    def fake_run(*args: object, **kwargs: object) -> None:
+        timeout = kwargs["timeout"]
+        assert isinstance(timeout, float)
+        timeouts.append(timeout)
+        raise subprocess.TimeoutExpired(cmd=["wl-paste"], timeout=timeout)
+
+    monkeypatch.setattr("voxtype.clipboard.subprocess.run", fake_run)
+
+    with pytest.raises(RuntimeError):
+        WlClipboard(ready_timeout=0.01, poll_interval=0.001).wait_until_ready("你好")
+
+    assert timeouts
+    assert all(timeout <= 0.01 for timeout in timeouts)

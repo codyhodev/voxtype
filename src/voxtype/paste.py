@@ -1,4 +1,5 @@
 import subprocess
+from dataclasses import dataclass
 from typing import Protocol
 
 YDOTOOL_TIMEOUT_SECONDS = 5.0
@@ -105,7 +106,14 @@ KEY_CODES: dict[str, int] = {
 }
 
 
-def parse_shortcut(shortcut: str) -> tuple[str, ...]:
+@dataclass(frozen=True, slots=True)
+class PasteShortcut:
+    keys: tuple[str, ...]
+
+
+def parse_shortcut(shortcut: object) -> PasteShortcut:
+    if not isinstance(shortcut, str):
+        raise ValueError(f"无效的粘贴快捷键：{shortcut!r}")
     parts = [part.strip().lower() for part in shortcut.split("+")]
     if not parts or any(not part for part in parts):
         raise ValueError(f"无效的粘贴快捷键：{shortcut!r}")
@@ -130,23 +138,22 @@ def parse_shortcut(shortcut: str) -> tuple[str, ...]:
     if len(main_keys) != 1:
         raise ValueError(f"粘贴快捷键必须包含且仅包含一个主键：{shortcut!r}")
     keys.append(main_keys[0])
-    return tuple(keys)
+    return PasteShortcut(tuple(keys))
 
 
-def build_ydotool_command(shortcut: str) -> list[str]:
-    keys = parse_shortcut(shortcut)
-    codes = [KEY_CODES[key] for key in keys]
+def build_ydotool_command(shortcut: PasteShortcut) -> list[str]:
+    codes = [KEY_CODES[key] for key in shortcut.keys]
     press = [f"{code}:1" for code in codes]
     release = [f"{code}:0" for code in reversed(codes)]
     return ["ydotool", "key", *press, *release]
 
 
 class Paster(Protocol):
-    def paste(self, shortcut: str) -> None: ...
+    def paste(self, shortcut: PasteShortcut) -> None: ...
 
 
 class YdotoolPaster:
-    def paste(self, shortcut: str) -> None:
+    def paste(self, shortcut: PasteShortcut) -> None:
         command = build_ydotool_command(shortcut)
         try:
             result = subprocess.run(
@@ -157,6 +164,6 @@ class YdotoolPaster:
                 timeout=YDOTOOL_TIMEOUT_SECONDS,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
-            raise RuntimeError(f"ydotool 注入粘贴快捷键失败：{exc}") from exc
+            raise RuntimeError(f"ydotool 模拟粘贴快捷键失败：{exc}") from exc
         if result.returncode != 0:
-            raise RuntimeError(f"ydotool 注入粘贴快捷键失败：退出码 {result.returncode}")
+            raise RuntimeError(f"ydotool 模拟粘贴快捷键失败：退出码 {result.returncode}")

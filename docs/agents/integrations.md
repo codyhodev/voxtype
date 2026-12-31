@@ -1,6 +1,6 @@
 # 第三方集成约定
 
-当本次改动涉及 `dbus-next`、FunASR、`wl-copy` 或 `pw-record` 的调用方式时，先阅读本文件。第三方包源码位于 `.venv/lib/python3.12/site-packages/`（执行 `uv sync` 后），遇到行为不确定时先查本地源码与契约测试。
+当本次改动涉及 `dbus-next`、FunASR、`wl-clipboard`（`wl-copy`/`wl-paste`）、`ydotool` 或 `pw-record` 的调用方式时，先阅读本文件。第三方包源码位于 `.venv/lib/python3.12/site-packages/`（执行 `uv sync` 后），遇到行为不确定时先查本地源码与契约测试。
 
 ## D-Bus（`dbus-next`）
 
@@ -22,14 +22,15 @@
 
 - 真实 `wl-copy` 会 fork 后台进程继续持有继承的 stdout/stderr；如果以管道捕获输出（例如 `capture_output=True`），`subprocess.run` 可能等待子进程关闭 fd 而挂起。
 - `src/voxtype/clipboard.py` 因此把 `stdout` 与 `stderr` 设为 `subprocess.DEVNULL`，并在 `-c` 失败时抛出 `RuntimeError`。
-- `wl-copy` 父进程可能在后台子进程真正取得 Wayland selection 之前就退出；`WlClipboard.wait_until_ready(text)` 通过轮询 `wl-paste --no-newline` 并比对输出确认新**转写文本**已成为当前剪贴板内容，超时或缺少 `wl-paste` 时抛出 `RuntimeError`，避免旧剪贴板内容导致误判就绪。
+- `WlClipboard.write()` 在写入新**转写文本**前先执行 `wl-copy --clear` 清空旧选区，避免旧剪贴板内容恰好与新文本相同时被误判为已就绪。
+- `wl-copy` 父进程可能在后台子进程真正取得 Wayland selection 之前就退出；`WlClipboard.wait_until_ready(text)` 通过轮询 `wl-paste --no-newline` 并比对输出确认新**转写文本**已成为当前剪贴板内容，超时或缺少 `wl-paste` 时抛出 `RuntimeError`，轮询的单次超时不会超过整体期限。
 - 契约测试的假 `wl-copy` 会 fork 一个短暂持有输出 fd 的子进程，见 `tests/test_clipboard.py` 的 `test_wl_clipboard_does_not_wait_for_wl_copy_background_process`。
 
 ## `ydotool`
 
-- 粘贴快捷键解析与 `ydotool` 调用集中在 `src/voxtype/paste.py`：`parse_shortcut` 支持 `ctrl`/`shift`/`alt`/`super` 等修饰键加一个主键，`build_ydotool_command` 生成 `ydotool key <keycode>:1 ... <keycode>:0 ...`（按下顺序与逆序释放）。
+- 粘贴快捷键解析与 `ydotool` 调用集中在 `src/voxtype/paste.py`：`parse_shortcut` 支持 `ctrl`/`shift`/`alt`/`super` 等修饰键加一个主键并返回校验后的 `PasteShortcut` 类型，`build_ydotool_command` 生成 `ydotool key <keycode>:1 ... <keycode>:0 ...`（按下顺序与逆序释放）。
 - `YdotoolPaster.paste()` 将 `stdout`/`stderr` 设为 `subprocess.DEVNULL`，设置超时，并在命令缺失、超时或非零退出时抛出 `RuntimeError`。
-- `DictationService` 只在**转写文本**写入剪贴板并确认就绪后进入**粘贴中**状态再调用粘贴；粘贴失败记录日志并回到空闲态，剪贴板继续保留**转写文本**。
+- `DictationService` 只在**转写文本**写入剪贴板并确认就绪后进入**粘贴中**状态再调用粘贴；粘贴失败记录日志并回到空闲态，剪贴板继续保留**转写文本**。`quit()` 在**粘贴中**会等待当前粘贴调用完成后再回到空闲态。
 
 ## `pw-record`
 

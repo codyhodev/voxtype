@@ -27,4 +27,4 @@ Issues 记录在 GitHub Issues（`codyhodev/voxtype`），使用 `gh` CLI 操作
 
 ### 第三方集成约定
 
-涉及 `dbus-next`、FunASR/PyTorch、`wl-copy` 或 `pw-record` 的调用方式时，先读 `docs/agents/integrations.md`（本地源码位置、mypy ignore、`wl-copy` fork 与 SenseVoice 富标签等约定）。
+涉及 `dbus-next`、FunASR/PyTorch、`wl-clipboard`（`wl-copy`/`wl-paste`）、`ydotool` 或 `pw-record` 的调用方式时，先读 `docs/agents/integrations.md`（本地源码位置、mypy ignore、`wl-copy` fork、`ydotool` 模拟粘贴与 SenseVoice 富标签等约定）。

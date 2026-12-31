@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Protocol
 
 from voxtype.config import DEFAULT_PASTE_SHORTCUT
-from voxtype.paste import Paster
+from voxtype.paste import Paster, PasteShortcut, parse_shortcut
 
 logger = logging.getLogger(__name__)
 
@@ -55,13 +55,15 @@ class DictationService:
         clipboard: Clipboard,
         paster: Paster,
         *,
-        paste_shortcut: str = DEFAULT_PASTE_SHORTCUT,
+        paste_shortcut: PasteShortcut | None = None,
     ) -> None:
         self._recorder = recorder
         self._transcriber = transcriber
         self._clipboard = clipboard
         self._paster = paster
-        self._paste_shortcut = paste_shortcut
+        self._paste_shortcut = (
+            paste_shortcut if paste_shortcut is not None else parse_shortcut(DEFAULT_PASTE_SHORTCUT)
+        )
         self._state = DictationState.IDLE
         self._session_task: asyncio.Task[None] | None = None
 
@@ -127,7 +129,18 @@ class DictationService:
             await asyncio.to_thread(self._clipboard.write, transcript)
             await asyncio.to_thread(self._clipboard.wait_until_ready, transcript)
             self._state = DictationState.PASTING
-            await asyncio.to_thread(self._paster.paste, self._paste_shortcut)
+            paste_future = asyncio.ensure_future(
+                asyncio.to_thread(self._paster.paste, self._paste_shortcut)
+            )
+            try:
+                await asyncio.shield(paste_future)
+            except asyncio.CancelledError:
+                if not paste_future.cancelled():
+                    try:
+                        await paste_future
+                    except Exception:
+                        logger.exception("粘贴失败")
+                raise
         except asyncio.CancelledError:
             raise
         except Exception:

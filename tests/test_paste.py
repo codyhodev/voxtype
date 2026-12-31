@@ -3,31 +3,48 @@ from pathlib import Path
 
 import pytest
 
-from voxtype.paste import YdotoolPaster, build_ydotool_command, parse_shortcut
+from voxtype.paste import PasteShortcut, YdotoolPaster, build_ydotool_command, parse_shortcut
 
 
 def test_parse_default_ctrl_shift_v_shortcut() -> None:
-    assert parse_shortcut("ctrl+shift+v") == ("leftctrl", "leftshift", "v")
+    assert parse_shortcut("ctrl+shift+v") == PasteShortcut(("leftctrl", "leftshift", "v"))
 
 
 def test_parse_ctrl_v_shortcut() -> None:
-    assert parse_shortcut("ctrl+v") == ("leftctrl", "v")
+    assert parse_shortcut("ctrl+v") == PasteShortcut(("leftctrl", "v"))
 
 
 def test_parse_shortcut_is_case_insensitive_and_trims_whitespace() -> None:
-    assert parse_shortcut(" Ctrl + Alt + V ") == ("leftctrl", "leftalt", "v")
+    assert parse_shortcut(" Ctrl + Alt + V ") == PasteShortcut(("leftctrl", "leftalt", "v"))
 
 
 @pytest.mark.parametrize(
-    "shortcut", ["", "v", "ctrl+", "+v", "ctrl+shift", "ctrl+unknown", "ctrl+alt"]
+    "shortcut",
+    [
+        "",
+        "v",
+        "ctrl+",
+        "+v",
+        "ctrl+shift",
+        "ctrl+unknown",
+        "ctrl+alt",
+        "ctrl+ctrl+v",
+        "ctrl+leftctrl+v",
+    ],
 )
 def test_parse_shortcut_rejects_invalid_values(shortcut: str) -> None:
     with pytest.raises(ValueError):
         parse_shortcut(shortcut)
 
 
+@pytest.mark.parametrize("shortcut", [None, 123, ["ctrl", "v"]])
+def test_parse_shortcut_rejects_non_string_values(shortcut: object) -> None:
+    with pytest.raises(ValueError):
+        parse_shortcut(shortcut)
+
+
 def test_build_ydotool_command_for_ctrl_shift_v() -> None:
-    assert build_ydotool_command("ctrl+shift+v") == [
+    assert build_ydotool_command(parse_shortcut("ctrl+shift+v")) == [
         "ydotool",
         "key",
         "29:1",
@@ -40,7 +57,7 @@ def test_build_ydotool_command_for_ctrl_shift_v() -> None:
 
 
 def test_build_ydotool_command_for_ctrl_v() -> None:
-    assert build_ydotool_command("ctrl+v") == [
+    assert build_ydotool_command(parse_shortcut("ctrl+v")) == [
         "ydotool",
         "key",
         "29:1",
@@ -77,7 +94,7 @@ def test_ydotool_paster_runs_ydotool_with_key_arguments(
     args_file = _install_fake_ydotool(tmp_path)
     monkeypatch.setenv("PATH", str(tmp_path))
 
-    YdotoolPaster().paste("ctrl+shift+v")
+    YdotoolPaster().paste(parse_shortcut("ctrl+shift+v"))
 
     assert args_file.read_text(encoding="utf-8").splitlines() == [
         "key",
@@ -97,7 +114,7 @@ def test_ydotool_paster_raises_when_ydotool_fails(
     monkeypatch.setenv("PATH", str(tmp_path))
 
     with pytest.raises(RuntimeError):
-        YdotoolPaster().paste("ctrl+v")
+        YdotoolPaster().paste(parse_shortcut("ctrl+v"))
 
 
 def test_ydotool_paster_raises_when_ydotool_is_missing(
@@ -106,4 +123,26 @@ def test_ydotool_paster_raises_when_ydotool_is_missing(
     monkeypatch.setenv("PATH", str(tmp_path))
 
     with pytest.raises(RuntimeError):
-        YdotoolPaster().paste("ctrl+v")
+        YdotoolPaster().paste(parse_shortcut("ctrl+v"))
+
+
+def test_ydotool_paster_raises_when_ydotool_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "ydotool"
+    script.write_text(
+        "\n".join(
+            [
+                f"#!{sys.executable}",
+                "import time",
+                "time.sleep(5)",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr("voxtype.paste.YDOTOOL_TIMEOUT_SECONDS", 0.05)
+
+    with pytest.raises(RuntimeError):
+        YdotoolPaster().paste(parse_shortcut("ctrl+v"))

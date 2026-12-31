@@ -8,6 +8,7 @@ from voxtype.cli import build_parser, main
 from voxtype.config import Config
 from voxtype.dependencies import REQUIRED_DEPENDENCIES, Dependency
 from voxtype.dictation import DictationService, DictationState, Utterance
+from voxtype.paste import PasteShortcut, parse_shortcut
 
 
 class FakeDependencyChecker:
@@ -189,9 +190,9 @@ class FakeClipboard:
 
 class FakePaster:
     def __init__(self) -> None:
-        self.shortcuts: list[str] = []
+        self.shortcuts: list[PasteShortcut] = []
 
-    def paste(self, shortcut: str) -> None:
+    def paste(self, shortcut: PasteShortcut) -> None:
         self.shortcuts.append(shortcut)
 
 
@@ -371,7 +372,7 @@ def test_daemon_uses_configured_paste_shortcut(
 
     asyncio.run(run_session())
 
-    assert paster.shortcuts == ["ctrl+v"]
+    assert paster.shortcuts == [parse_shortcut("ctrl+v")]
 
 
 def test_daemon_rejects_invalid_paste_shortcut(
@@ -382,6 +383,35 @@ def test_daemon_rejects_invalid_paste_shortcut(
     config_path = config_home / "voxtype" / "config.yaml"
     config_path.parent.mkdir(parents=True)
     config_path.write_text("paste_shortcut: ctrl+unknown\n", encoding="utf-8")
+    runner_called = False
+
+    def daemon_runner(service: DictationService) -> int:
+        nonlocal runner_called
+        runner_called = True
+        return 0
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=lambda config: FakeRecorder(),
+        transcriber_factory=lambda config: FakeDaemonTranscriber([]),
+        clipboard=FakeClipboard(),
+        paster=FakePaster(),
+        daemon_runner=daemon_runner,
+    )
+
+    assert exit_code != 0
+    assert runner_called is False
+    assert "粘贴快捷键配置无效" in capsys.readouterr().err
+
+
+def test_daemon_rejects_non_string_paste_shortcut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("paste_shortcut: null\n", encoding="utf-8")
     runner_called = False
 
     def daemon_runner(service: DictationService) -> int:

@@ -61,7 +61,7 @@ def build_parser(
     recorder_factory = recorder_factory or _default_recorder_factory
     transcriber_factory = transcriber_factory or _default_transcriber_factory
     clipboard_writer = clipboard if clipboard is not None else WlClipboard()
-    paste_injector = paster if paster is not None else YdotoolPaster()
+    paster = paster if paster is not None else YdotoolPaster()
     runner = daemon_runner or _default_daemon_runner
     trigger = toggle_client or _default_toggle_client
     parser = argparse.ArgumentParser(prog="voxtype", description="Linux Wayland 本地语音输入助手")
@@ -83,7 +83,7 @@ def build_parser(
             recorder_factory=recorder_factory,
             transcriber_factory=transcriber_factory,
             clipboard=clipboard_writer,
-            paster=paste_injector,
+            paster=paster,
             daemon_runner=runner,
         )
     )
@@ -142,7 +142,7 @@ def _handle_daemon(
         return 1
 
     try:
-        parse_shortcut(config.paste_shortcut)
+        paste_shortcut = parse_shortcut(config.paste_shortcut)
     except ValueError as exc:
         print(f"粘贴快捷键配置无效：{exc}", file=sys.stderr)
         return 1
@@ -160,7 +160,7 @@ def _handle_daemon(
         transcriber,
         clipboard,
         paster,
-        paste_shortcut=config.paste_shortcut,
+        paste_shortcut=paste_shortcut,
     )
     return daemon_runner(service)
 

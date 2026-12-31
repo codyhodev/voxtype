@@ -3,6 +3,7 @@ import threading
 from pathlib import Path
 
 from voxtype.dictation import DictationService, DictationState, Utterance
+from voxtype.paste import PasteShortcut, parse_shortcut
 
 
 def _state(service: DictationService) -> DictationState:
@@ -101,14 +102,14 @@ class FakePaster:
         *,
         events: list[str] | None = None,
     ) -> None:
-        self.shortcuts: list[str] = []
+        self.shortcuts: list[PasteShortcut] = []
         self.error = error
         self.events = events
         self.started = threading.Event()
         self.release = threading.Event()
         self.release.set()
 
-    def paste(self, shortcut: str) -> None:
+    def paste(self, shortcut: PasteShortcut) -> None:
         self.shortcuts.append(shortcut)
         self.started.set()
         if self.events is not None:
@@ -157,7 +158,7 @@ def test_toggle_starts_recording_then_stops_transcribes_and_writes_clipboard(
     assert transcriber.paths == [utterance.audio_path]
     assert clipboard.writes == ["你好"]
     assert clipboard.ready_calls == 1
-    assert paster.shortcuts == ["ctrl+shift+v"]
+    assert paster.shortcuts == [parse_shortcut("ctrl+shift+v")]
     assert events == ["clipboard_write", "clipboard_ready", "paste"]
     assert not utterance.audio_path.exists()
 
@@ -189,7 +190,7 @@ def test_toggle_while_transcribing_is_ignored(tmp_path: Path) -> None:
     assert _state(service) is DictationState.IDLE
     assert recorder.start_count == 1
     assert clipboard.writes == ["你好"]
-    assert paster.shortcuts == ["ctrl+shift+v"]
+    assert paster.shortcuts == [parse_shortcut("ctrl+shift+v")]
 
 
 def test_empty_transcript_does_not_modify_clipboard_and_cleans_up(tmp_path: Path) -> None:
@@ -354,7 +355,7 @@ def test_consecutive_sessions_each_write_clipboard(tmp_path: Path) -> None:
 
     assert recorder.start_count == 2
     assert clipboard.writes == ["你好", "你好"]
-    assert paster.shortcuts == ["ctrl+shift+v", "ctrl+shift+v"]
+    assert paster.shortcuts == [parse_shortcut("ctrl+shift+v"), parse_shortcut("ctrl+shift+v")]
     assert not first.audio_path.exists()
     assert not second.audio_path.exists()
 
@@ -373,7 +374,7 @@ def test_paste_failure_returns_to_idle_and_keeps_clipboard(tmp_path: Path) -> No
     asyncio.run(_run_full_session(service))
 
     assert clipboard.writes == ["你好"]
-    assert paster.shortcuts == ["ctrl+shift+v"]
+    assert paster.shortcuts == [parse_shortcut("ctrl+shift+v")]
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
@@ -423,7 +424,7 @@ def test_toggle_while_pasting_is_ignored(tmp_path: Path) -> None:
 
     assert _state(service) is DictationState.IDLE
     assert recorder.start_count == 1
-    assert paster.shortcuts == ["ctrl+shift+v"]
+    assert paster.shortcuts == [parse_shortcut("ctrl+shift+v")]
 
 
 def test_custom_paste_shortcut_is_used(tmp_path: Path) -> None:
@@ -434,12 +435,12 @@ def test_custom_paste_shortcut_is_used(tmp_path: Path) -> None:
         FakeTranscriber("你好"),
         FakeClipboard(),
         paster,
-        paste_shortcut="ctrl+v",
+        paste_shortcut=parse_shortcut("ctrl+v"),
     )
 
     asyncio.run(_run_full_session(service))
 
-    assert paster.shortcuts == ["ctrl+v"]
+    assert paster.shortcuts == [parse_shortcut("ctrl+v")]
 
 
 def test_quit_while_pasting_returns_idle(tmp_path: Path) -> None:
@@ -458,13 +459,18 @@ def test_quit_while_pasting_returns_idle(tmp_path: Path) -> None:
         await service.toggle()
         await service.toggle()
         await asyncio.to_thread(paster.started.wait, 5)
-        await service.quit()
+        quit_task = asyncio.create_task(service.quit())
+        await asyncio.sleep(0.02)
+
+        assert not quit_task.done()
+        assert _state(service) is DictationState.PASTING
+
         paster.release.set()
-        await asyncio.sleep(0.01)
+        await quit_task
 
     asyncio.run(scenario())
 
     assert clipboard.writes == ["你好"]
-    assert paster.shortcuts == ["ctrl+shift+v"]
+    assert paster.shortcuts == [parse_shortcut("ctrl+shift+v")]
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
