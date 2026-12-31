@@ -28,20 +28,24 @@ class WlClipboard:
         if result.returncode != 0:
             raise RuntimeError(f"wl-copy 写入剪贴板失败：退出码 {result.returncode}")
 
-    def wait_until_ready(self) -> None:
+    def wait_until_ready(self, text: str) -> None:
         deadline = time.monotonic() + self._ready_timeout
         while True:
+            remaining = max(deadline - time.monotonic(), 0.0)
             try:
                 result = subprocess.run(
-                    ["wl-paste", "--list-types"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    ["wl-paste", "--no-newline"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
                     check=False,
+                    timeout=max(min(remaining, 0.5), 0.05),
                 )
-            except FileNotFoundError:
-                time.sleep(self._poll_interval)
-                return
-            if result.returncode == 0:
+            except FileNotFoundError as exc:
+                raise RuntimeError("未找到 wl-paste，无法确认剪贴板就绪") from exc
+            except subprocess.TimeoutExpired:
+                result = None
+            if result is not None and result.returncode == 0 and result.stdout == text:
                 return
             if time.monotonic() >= deadline:
                 raise RuntimeError("wl-copy 写入后剪贴板未就绪")

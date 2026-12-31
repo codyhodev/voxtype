@@ -67,18 +67,22 @@ def test_wl_clipboard_does_not_wait_for_wl_copy_background_process(
     assert time.monotonic() - started < 2
 
 
-def _install_fake_wl_paste(tmp_path: Path, *, failures_before_success: int) -> None:
+def _install_fake_wl_paste(tmp_path: Path, *, responses: list[tuple[int, str]]) -> None:
     counter = tmp_path / "wl-paste-count.txt"
     script = tmp_path / "wl-paste"
     script.write_text(
         "\n".join(
             [
                 f"#!{sys.executable}",
+                "import sys",
                 "from pathlib import Path",
                 f"counter = Path({str(counter)!r})",
                 "count = int(counter.read_text()) if counter.exists() else 0",
                 "counter.write_text(str(count + 1))",
-                f"raise SystemExit(0 if count >= {failures_before_success} else 1)",
+                f"responses = {responses!r}",
+                "code, output = responses[min(count, len(responses) - 1)]",
+                "sys.stdout.write(output)",
+                "raise SystemExit(code)",
             ]
         ),
         encoding="utf-8",
@@ -86,13 +90,13 @@ def _install_fake_wl_paste(tmp_path: Path, *, failures_before_success: int) -> N
     script.chmod(0o755)
 
 
-def test_wl_clipboard_waits_until_wl_paste_reports_selection(
+def test_wl_clipboard_waits_until_new_text_is_in_clipboard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _install_fake_wl_paste(tmp_path, failures_before_success=2)
+    _install_fake_wl_paste(tmp_path, responses=[(1, ""), (0, "旧内容"), (0, "你好")])
     monkeypatch.setenv("PATH", str(tmp_path))
 
-    WlClipboard(ready_timeout=2.0, poll_interval=0.01).wait_until_ready()
+    WlClipboard(ready_timeout=2.0, poll_interval=0.01).wait_until_ready("你好")
 
     assert int((tmp_path / "wl-paste-count.txt").read_text()) == 3
 
@@ -100,8 +104,17 @@ def test_wl_clipboard_waits_until_wl_paste_reports_selection(
 def test_wl_clipboard_raises_when_selection_is_not_ready_in_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _install_fake_wl_paste(tmp_path, failures_before_success=1000)
+    _install_fake_wl_paste(tmp_path, responses=[(1, "")])
     monkeypatch.setenv("PATH", str(tmp_path))
 
     with pytest.raises(RuntimeError):
-        WlClipboard(ready_timeout=0.05, poll_interval=0.01).wait_until_ready()
+        WlClipboard(ready_timeout=0.05, poll_interval=0.01).wait_until_ready("你好")
+
+
+def test_wl_clipboard_raises_when_wl_paste_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(RuntimeError):
+        WlClipboard(ready_timeout=0.05, poll_interval=0.01).wait_until_ready("你好")

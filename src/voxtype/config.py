@@ -4,10 +4,12 @@ from pathlib import Path
 
 import yaml
 
+DEFAULT_PASTE_SHORTCUT = "ctrl+shift+v"
+
 
 @dataclass(frozen=True, slots=True)
 class Config:
-    paste_shortcut: str = "ctrl+shift+v"
+    paste_shortcut: str = DEFAULT_PASTE_SHORTCUT
     device: str = "cpu"
     model: str = "iic/SenseVoiceSmall"
     language: str = "auto"

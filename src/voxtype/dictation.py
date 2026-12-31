@@ -5,12 +5,12 @@ from enum import Enum
 from pathlib import Path
 from typing import Protocol
 
+from voxtype.config import DEFAULT_PASTE_SHORTCUT
 from voxtype.paste import Paster
 
 logger = logging.getLogger(__name__)
 
 MIN_UTTERANCE_DURATION_SECONDS = 0.3
-DEFAULT_PASTE_SHORTCUT = "ctrl+shift+v"
 
 
 class DictationState(Enum):
@@ -44,7 +44,7 @@ class Transcriber(Protocol):
 class Clipboard(Protocol):
     def write(self, text: str) -> None: ...
 
-    def wait_until_ready(self) -> None: ...
+    def wait_until_ready(self, text: str) -> None: ...
 
 
 class DictationService:
@@ -125,7 +125,7 @@ class DictationService:
             if not transcript:
                 return
             await asyncio.to_thread(self._clipboard.write, transcript)
-            await asyncio.to_thread(self._clipboard.wait_until_ready)
+            await asyncio.to_thread(self._clipboard.wait_until_ready, transcript)
             self._state = DictationState.PASTING
             await asyncio.to_thread(self._paster.paste, self._paste_shortcut)
         except asyncio.CancelledError:

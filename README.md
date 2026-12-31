@@ -160,7 +160,7 @@ ui_language: zh
 
 | 配置项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `paste_shortcut` | `ctrl+shift+v` | **粘贴快捷键**：voxtype 通过 `ydotool` 模拟发出的按键组合，由修饰键（`ctrl`、`shift`、`alt`、`super`/`meta`）与一个主键组合而成，支持 `ctrl+shift+v`、`ctrl+v` 等。 |
+| `paste_shortcut` | `ctrl+shift+v` | **粘贴快捷键**：voxtype 通过 `ydotool` 模拟发出的按键组合，由至少一个修饰键（`ctrl`、`shift`、`alt`、`super`/`meta`）与一个主键组合而成，支持 `ctrl+shift+v`、`ctrl+v` 等。 |
 | `device` | `cpu` | FunASR 推理设备，可使用 `cpu`、`cuda` 或带编号的设备（如 `cuda:0`）。 |
 | `model` | `iic/SenseVoiceSmall` | FunASR 模型 ID，可替换为其他模型。 |
 | `language` | `auto` | 转写语言，`auto` 表示自动判断，也可固定为指定语言。 |

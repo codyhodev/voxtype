@@ -18,7 +18,9 @@ def test_parse_shortcut_is_case_insensitive_and_trims_whitespace() -> None:
     assert parse_shortcut(" Ctrl + Alt + V ") == ("leftctrl", "leftalt", "v")
 
 
-@pytest.mark.parametrize("shortcut", ["", "ctrl+", "+v", "ctrl+shift", "ctrl+unknown", "ctrl+alt"])
+@pytest.mark.parametrize(
+    "shortcut", ["", "v", "ctrl+", "+v", "ctrl+shift", "ctrl+unknown", "ctrl+alt"]
+)
 def test_parse_shortcut_rejects_invalid_values(shortcut: str) -> None:
     with pytest.raises(ValueError):
         parse_shortcut(shortcut)

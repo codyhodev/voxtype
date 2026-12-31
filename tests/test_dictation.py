@@ -76,6 +76,7 @@ class FakeClipboard:
         self.ready_error = ready_error
         self.events = events
         self.ready_calls = 0
+        self.ready_texts: list[str] = []
 
     def write(self, text: str) -> None:
         if self.error is not None:
@@ -84,8 +85,9 @@ class FakeClipboard:
         if self.events is not None:
             self.events.append("clipboard_write")
 
-    def wait_until_ready(self) -> None:
+    def wait_until_ready(self, text: str) -> None:
         self.ready_calls += 1
+        self.ready_texts.append(text)
         if self.ready_error is not None:
             raise self.ready_error
         if self.events is not None:

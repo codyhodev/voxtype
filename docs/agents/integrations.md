@@ -22,7 +22,7 @@
 
 - 真实 `wl-copy` 会 fork 后台进程继续持有继承的 stdout/stderr；如果以管道捕获输出（例如 `capture_output=True`），`subprocess.run` 可能等待子进程关闭 fd 而挂起。
 - `src/voxtype/clipboard.py` 因此把 `stdout` 与 `stderr` 设为 `subprocess.DEVNULL`，并在 `-c` 失败时抛出 `RuntimeError`。
-- `wl-copy` 父进程可能在后台子进程真正取得 Wayland selection 之前就退出；`WlClipboard.wait_until_ready()` 通过轮询 `wl-paste --list-types` 确认剪贴板就绪，超时抛出 `RuntimeError`。若环境没有 `wl-paste`，等待一个轮询间隔后继续。
+- `wl-copy` 父进程可能在后台子进程真正取得 Wayland selection 之前就退出；`WlClipboard.wait_until_ready(text)` 通过轮询 `wl-paste --no-newline` 并比对输出确认新**转写文本**已成为当前剪贴板内容，超时或缺少 `wl-paste` 时抛出 `RuntimeError`，避免旧剪贴板内容导致误判就绪。
 - 契约测试的假 `wl-copy` 会 fork 一个短暂持有输出 fd 的子进程，见 `tests/test_clipboard.py` 的 `test_wl_clipboard_does_not_wait_for_wl_copy_background_process`。
 
 ## `ydotool`

@@ -5,13 +5,10 @@ YDOTOOL_TIMEOUT_SECONDS = 5.0
 
 MODIFIER_ALIASES: dict[str, str] = {
     "ctrl": "leftctrl",
-    "control": "leftctrl",
     "shift": "leftshift",
     "alt": "leftalt",
     "super": "leftmeta",
     "meta": "leftmeta",
-    "win": "leftmeta",
-    "logo": "leftmeta",
 }
 
 KEY_CODES: dict[str, int] = {
@@ -128,6 +125,8 @@ def parse_shortcut(shortcut: str) -> tuple[str, ...]:
             raise ValueError(f"未知的按键：{part!r}（快捷键 {shortcut!r}）")
         main_keys.append(part)
 
+    if not seen_modifiers:
+        raise ValueError(f"粘贴快捷键必须包含至少一个修饰键：{shortcut!r}")
     if len(main_keys) != 1:
         raise ValueError(f"粘贴快捷键必须包含且仅包含一个主键：{shortcut!r}")
     keys.append(main_keys[0])

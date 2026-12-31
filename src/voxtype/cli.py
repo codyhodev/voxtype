@@ -11,7 +11,7 @@ from voxtype.dbus_daemon import run_daemon, send_toggle
 from voxtype.dependencies import DependencyChecker, SystemDependencyChecker
 from voxtype.dictation import Clipboard, DictationService, Recorder, Transcriber
 from voxtype.models import ModelScopeModelStore, ModelStore
-from voxtype.paste import Paster, YdotoolPaster
+from voxtype.paste import Paster, YdotoolPaster, parse_shortcut
 from voxtype.recorder import PwRecordRecorder
 from voxtype.transcriber import FunASRTranscriber
 
@@ -139,6 +139,12 @@ def _handle_daemon(
         config = load_config()
     except Exception as exc:
         print(f"读取配置失败：{exc}", file=sys.stderr)
+        return 1
+
+    try:
+        parse_shortcut(config.paste_shortcut)
+    except ValueError as exc:
+        print(f"粘贴快捷键配置无效：{exc}", file=sys.stderr)
         return 1
 
     transcriber = transcriber_factory(config)
