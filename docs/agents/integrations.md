@@ -32,6 +32,13 @@
 - `YdotoolPaster.paste()` 将 `stdout`/`stderr` 设为 `subprocess.DEVNULL`，设置超时，并在命令缺失、超时或非零退出时抛出 `RuntimeError`。
 - `DictationService` 只在**转写文本**写入剪贴板并确认就绪后进入**粘贴中**状态再调用粘贴；粘贴失败记录日志并回到空闲态，剪贴板继续保留**转写文本**。`quit()` 在**粘贴中**会等待当前粘贴调用完成后再回到空闲态。
 
+## Freedesktop 桌面通知（`org.freedesktop.Notifications`）
+
+- `src/voxtype/notifications.py` 定义 `Notifier.notify(message)` 端口与 `FreedesktopNotifier` 适配器；适配器使用 `dbus-next` 的异步 `MessageBus`，在同步方法内通过 `asyncio.run()` 调用 `org.freedesktop.Notifications.Notify`，签名固定为 `susssasa{sv}i`（`app_name="voxtype"`、`summary="voxtype"`、正文为错误信息、无动作、`expire_timeout=-1`），并设置超时。
+- `DictationService` 在录音启动/停止、**转写**、剪贴板写入/就绪或粘贴失败时通过 `Notifier` 发送阶段化错误信息；`notifications: false` 时抑制通知，空**语音片段**与空**转写文本**不发送通知。通知发送失败只记录日志，不影响 daemon 回到空闲态。
+- `_handle_daemon` 在模型加载失败时按 `notifications` 配置发送通知，然后仍以非零状态退出。
+- 测试使用 fake `Notifier`；`tests/test_notifications.py` 在私有 `dbus-daemon` session bus 上导出假的 `org.freedesktop.Notifications` 服务验证适配器契约，不依赖真实桌面通知服务。
+
 ## `pw-record`
 
 - 录音器在 `src/voxtype/recorder.py` 中以 `pw-record` 输出 16kHz、单声道、16 位 WAV；停止录音通过结束子进程完成，录音文件由 `DictationService` 在会话结束或失败后清理。

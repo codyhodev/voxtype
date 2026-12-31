@@ -162,9 +162,16 @@ class FakeRecorder:
 
 
 class FakeDaemonTranscriber:
-    def __init__(self, events: list[str], *, load_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        events: list[str],
+        *,
+        load_error: Exception | None = None,
+        transcribe_error: Exception | None = None,
+    ) -> None:
         self.events = events
         self.load_error = load_error
+        self.transcribe_error = transcribe_error
         self.load_count = 0
 
     def load(self) -> None:
@@ -174,6 +181,8 @@ class FakeDaemonTranscriber:
             raise self.load_error
 
     def transcribe(self, audio_path: Path) -> str:
+        if self.transcribe_error is not None:
+            raise self.transcribe_error
         return ""
 
 
@@ -194,6 +203,17 @@ class FakePaster:
 
     def paste(self, shortcut: PasteShortcut) -> None:
         self.shortcuts.append(shortcut)
+
+
+class FakeNotifier:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.messages: list[str] = []
+        self.error = error
+
+    def notify(self, message: str) -> None:
+        self.messages.append(message)
+        if self.error is not None:
+            raise self.error
 
 
 def test_daemon_loads_config_and_model_then_runs_service(
@@ -222,6 +242,7 @@ def test_daemon_loads_config_and_model_then_runs_service(
     recorder_configs: list[Config] = []
     transcriber_configs: list[Config] = []
     captured_services: list[DictationService] = []
+    notifier = FakeNotifier()
 
     def recorder_factory(config: Config) -> FakeRecorder:
         events.append("recorder")
@@ -243,6 +264,7 @@ def test_daemon_loads_config_and_model_then_runs_service(
         recorder_factory=recorder_factory,
         transcriber_factory=transcriber_factory,
         clipboard=FakeClipboard(),
+        notifier=notifier,
         daemon_runner=daemon_runner,
     )
 
@@ -261,6 +283,7 @@ def test_daemon_loads_config_and_model_then_runs_service(
     assert events == ["transcriber", "load", "recorder", "run"]
     assert len(captured_services) == 1
     assert captured_services[0].state is DictationState.IDLE
+    assert notifier.messages == []
 
 
 def test_daemon_returns_nonzero_when_model_load_fails(
@@ -275,6 +298,7 @@ def test_daemon_returns_nonzero_when_model_load_fails(
     config_path.write_text("model: iic/SenseVoiceSmall\n", encoding="utf-8")
     events: list[str] = []
     runner_called = False
+    notifier = FakeNotifier()
 
     def recorder_factory(config: Config) -> FakeRecorder:
         return FakeRecorder()
@@ -292,6 +316,7 @@ def test_daemon_returns_nonzero_when_model_load_fails(
         recorder_factory=recorder_factory,
         transcriber_factory=transcriber_factory,
         clipboard=FakeClipboard(),
+        notifier=notifier,
         daemon_runner=daemon_runner,
     )
 
@@ -300,6 +325,126 @@ def test_daemon_returns_nonzero_when_model_load_fails(
     assert runner_called is False
     assert "模型加载失败" in captured.err
     assert "model missing" in captured.err
+    assert notifier.messages == ["模型加载失败：iic/SenseVoiceSmall（model missing）"]
+
+
+def test_daemon_suppresses_model_load_notification_when_disabled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("notifications: false\n", encoding="utf-8")
+    events: list[str] = []
+    runner_called = False
+    notifier = FakeNotifier()
+
+    def transcriber_factory(config: Config) -> FakeDaemonTranscriber:
+        return FakeDaemonTranscriber(events, load_error=RuntimeError("model missing"))
+
+    def daemon_runner(service: DictationService) -> int:
+        nonlocal runner_called
+        runner_called = True
+        return 0
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=lambda config: FakeRecorder(),
+        transcriber_factory=transcriber_factory,
+        clipboard=FakeClipboard(),
+        notifier=notifier,
+        daemon_runner=daemon_runner,
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code != 0
+    assert runner_called is False
+    assert "模型加载失败" in captured.err
+    assert notifier.messages == []
+
+
+def test_daemon_model_load_failure_survives_notification_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("model: iic/SenseVoiceSmall\n", encoding="utf-8")
+    events: list[str] = []
+    notifier = FakeNotifier(error=RuntimeError("desktop notification service unavailable"))
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=lambda config: FakeRecorder(),
+        transcriber_factory=lambda config: FakeDaemonTranscriber(
+            events, load_error=RuntimeError("model missing")
+        ),
+        clipboard=FakeClipboard(),
+        notifier=notifier,
+        daemon_runner=lambda service: 0,
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code != 0
+    assert "模型加载失败" in captured.err
+    assert notifier.messages == ["模型加载失败：iic/SenseVoiceSmall（model missing）"]
+
+
+@pytest.mark.parametrize("notifications", [True, False])
+def test_daemon_wires_notifications_config_into_session_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    notifications: bool,
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text(f"notifications: {notifications}\n", encoding="utf-8")
+    utterance_path = tmp_path / "utterance.wav"
+    utterance_path.write_bytes(b"RIFF")
+    captured_services: list[DictationService] = []
+    notifier = FakeNotifier()
+
+    class DaemonRecorder(FakeRecorder):
+        def stop(self) -> Utterance:
+            return Utterance(audio_path=utterance_path, duration_seconds=1.0, is_silent=False)
+
+    def daemon_runner(service: DictationService) -> int:
+        captured_services.append(service)
+        return 0
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=lambda config: DaemonRecorder(),
+        transcriber_factory=lambda config: FakeDaemonTranscriber(
+            [], transcribe_error=RuntimeError("decode failed")
+        ),
+        clipboard=FakeClipboard(),
+        paster=FakePaster(),
+        notifier=notifier,
+        daemon_runner=daemon_runner,
+    )
+
+    assert exit_code == 0
+    assert len(captured_services) == 1
+    service = captured_services[0]
+
+    async def run_session() -> None:
+        await service.toggle()
+        await service.toggle()
+        await service.wait_until_idle()
+
+    asyncio.run(run_session())
+
+    expected = ["转写失败：decode failed"] if notifications else []
+    assert notifier.messages == expected
 
 
 def test_toggle_invokes_dbus_toggle_client() -> None:

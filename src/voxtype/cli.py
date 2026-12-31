@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import logging
 import sys
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -11,9 +12,12 @@ from voxtype.dbus_daemon import run_daemon, send_toggle
 from voxtype.dependencies import DependencyChecker, SystemDependencyChecker
 from voxtype.dictation import Clipboard, DictationService, Recorder, Transcriber
 from voxtype.models import ModelScopeModelStore, ModelStore
+from voxtype.notifications import FreedesktopNotifier, Notifier
 from voxtype.paste import Paster, YdotoolPaster, parse_shortcut
 from voxtype.recorder import PwRecordRecorder
 from voxtype.transcriber import FunASRTranscriber
+
+logger = logging.getLogger(__name__)
 
 RecorderFactory = Callable[[Config], Recorder]
 TranscriberFactory = Callable[[Config], Transcriber]
@@ -53,6 +57,7 @@ def build_parser(
     transcriber_factory: TranscriberFactory | None = None,
     clipboard: Clipboard | None = None,
     paster: Paster | None = None,
+    notifier: Notifier | None = None,
     daemon_runner: DaemonRunner | None = None,
     toggle_client: ToggleClient | None = None,
 ) -> argparse.ArgumentParser:
@@ -62,6 +67,7 @@ def build_parser(
     transcriber_factory = transcriber_factory or _default_transcriber_factory
     clipboard_writer = clipboard if clipboard is not None else WlClipboard()
     paster = paster if paster is not None else YdotoolPaster()
+    notifier = notifier if notifier is not None else FreedesktopNotifier()
     runner = daemon_runner or _default_daemon_runner
     trigger = toggle_client or _default_toggle_client
     parser = argparse.ArgumentParser(prog="voxtype", description="Linux Wayland 本地语音输入助手")
@@ -84,6 +90,7 @@ def build_parser(
             transcriber_factory=transcriber_factory,
             clipboard=clipboard_writer,
             paster=paster,
+            notifier=notifier,
             daemon_runner=runner,
         )
     )
@@ -133,6 +140,7 @@ def _handle_daemon(
     transcriber_factory: TranscriberFactory,
     clipboard: Clipboard,
     paster: Paster,
+    notifier: Notifier,
     daemon_runner: DaemonRunner,
 ) -> int:
     try:
@@ -151,7 +159,13 @@ def _handle_daemon(
     try:
         transcriber.load()
     except Exception as exc:
-        print(f"模型加载失败：{config.model}（{exc}）", file=sys.stderr)
+        message = f"模型加载失败：{config.model}（{exc}）"
+        print(message, file=sys.stderr)
+        if config.notifications:
+            try:
+                notifier.notify(message)
+            except Exception:
+                logger.exception("发送桌面通知失败")
         return 1
 
     recorder = recorder_factory(config)
@@ -161,6 +175,8 @@ def _handle_daemon(
         clipboard,
         paster,
         paste_shortcut=paste_shortcut,
+        notifier=notifier,
+        notifications=config.notifications,
     )
     return daemon_runner(service)
 
@@ -187,6 +203,7 @@ def main(
     transcriber_factory: TranscriberFactory | None = None,
     clipboard: Clipboard | None = None,
     paster: Paster | None = None,
+    notifier: Notifier | None = None,
     daemon_runner: DaemonRunner | None = None,
     toggle_client: ToggleClient | None = None,
 ) -> int:
@@ -197,6 +214,7 @@ def main(
         transcriber_factory=transcriber_factory,
         clipboard=clipboard,
         paster=paster,
+        notifier=notifier,
         daemon_runner=daemon_runner,
         toggle_client=toggle_client,
     )

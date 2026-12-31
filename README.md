@@ -6,7 +6,8 @@ Linux Wayland 下的本地语音输入助手。
 
 - 项目由 [`uv`](https://docs.astral.sh/uv/) 管理，提供可执行的 `voxtype` 命令。
 - 已提供 `init`、`daemon`、`toggle` 三个子命令：`voxtype init` 负责配置生成、FunASR 模型下载与系统依赖检查；`voxtype daemon` 作为手动启动的前台常驻进程加载配置和 FunASR 模型，并通过 session D-Bus 暴露 `Toggle()` 方法；`voxtype toggle` 通过 D-Bus 触发一次**听写会话**，完成 PipeWire 录音、FunASR 离线**转写**、把**转写文本**写入剪贴板，再通过 `ydotool` 模拟配置的**粘贴快捷键**自动粘贴到当前光标位置。
-- 当前版本不显示托盘图标或发送桌面通知；这些能力将在后续版本补充。
+- 模型加载、录音、**转写**或粘贴失败时，默认通过 Freedesktop 通知服务（`org.freedesktop.Notifications`）发送包含错误信息的桌面通知；可在配置中设置 `notifications: false` 关闭。
+- 当前版本不显示托盘图标；该能力将在后续版本补充。
 - 已配置 ruff、mypy 与 GitHub Actions CI 检查。
 
 ## 环境要求
@@ -56,7 +57,7 @@ uv run voxtype init
 uv run voxtype daemon
 ```
 
-daemon 启动时会读取 YAML 配置并立即加载 FunASR 模型到进程内复用；启动阶段不会重复执行系统依赖预检。模型加载完成后，在另一个终端或通过桌面快捷键触发听写：
+daemon 启动时会读取 YAML 配置并立即加载 FunASR 模型到进程内复用；启动阶段不会重复执行系统依赖预检。若模型加载失败，daemon 会向标准错误输出原因，并在 `notifications: true` 时发送桌面通知，随后以非零退出码退出。模型加载完成后，在另一个终端或通过桌面快捷键触发听写：
 
 ```bash
 uv run voxtype toggle
@@ -67,7 +68,7 @@ uv run voxtype toggle
 1. 第一次触发 `voxtype toggle`：daemon 使用 `pw-record` 按配置的 `audio_target` 开始录制单个**语音片段**（16kHz、单声道、16 位 WAV 临时文件）。
 2. 再次触发 `voxtype toggle`：停止录音并进入**转写**，使用 FunASR 按配置的 `model`、`language`、`device` 离线处理该语音片段，再通过 `wl-copy` 把非空的**转写文本**写入剪贴板。
 3. 写入并确认剪贴板就绪后，会话进入**粘贴中**，通过 `ydotool` 模拟配置的 `paste_shortcut`（默认 `Ctrl+Shift+V`，可配置为 `Ctrl+V` 等组合）把**转写文本**粘贴到当前光标位置；粘贴完成后回到空闲态，剪贴板继续保留**转写文本**，不会恢复旧内容。
-4. **转写**与**粘贴中**期间再次触发会被忽略。粘贴失败时 daemon 不会崩溃，记录日志后回到空闲态。录音过短、静音或**转写文本**为空时静默结束并回到空闲态，不修改剪贴板；临时语音片段文件会在会话结束或失败后清理。
+4. **转写**与**粘贴中**期间再次触发会被忽略。录音启动或采集失败、**转写**失败、剪贴板写入或就绪失败、粘贴失败时，daemon 不会崩溃，记录日志并在 `notifications: true` 时发送桌面通知，随后回到空闲态。录音过短、静音或**转写文本**为空时静默结束并回到空闲态，不修改剪贴板、不发送通知；临时语音片段文件会在会话结束或失败后清理。
 
 ## D-Bus 接口与桌面快捷键绑定
 
@@ -165,5 +166,13 @@ ui_language: zh
 | `model` | `iic/SenseVoiceSmall` | FunASR 模型 ID，可替换为其他模型。 |
 | `language` | `auto` | 转写语言，`auto` 表示自动判断，也可固定为指定语言。 |
 | `audio_target` | `auto` | PipeWire 采集目标，`auto` 表示自动选择音频源。 |
-| `notifications` | `true` | 是否在失败时发送桌面通知。 |
+| `notifications` | `true` | 是否在模型加载、录音、**转写**或粘贴失败时通过 `org.freedesktop.Notifications` 发送桌面通知；设为 `false` 时抑制所有错误通知。空**语音片段**与空**转写文本**始终保持静默。 |
 | `ui_language` | `zh` | 托盘菜单语言，支持 `zh` 与 `en`。 |
+
+## 错误通知
+
+- `voxtype daemon` 通过 session D-Bus 调用 Freedesktop 通知服务 `org.freedesktop.Notifications` 的 `Notify` 方法发送错误通知，通知正文包含失败阶段与具体原因，例如“转写失败：……”“粘贴失败：……”。
+- 会触发通知的失败包括：模型加载失败、录音启动或停止/音频采集失败、**转写**失败、剪贴板写入或就绪失败、粘贴失败。模型加载失败时 daemon 发送通知后仍会以非零状态退出，并在标准错误中输出原因。
+- `notifications: false` 时，上述所有失败（包括模型加载失败）都不会发送桌面通知。
+- 正常流程、录音过短、静音、空**转写文本**或模型无语音时保持静默，不发送通知。
+- 通知服务不可用或发送通知本身失败时，不会导致 daemon 崩溃或阻塞**听写会话**完成；失败原因仍会记录到日志。

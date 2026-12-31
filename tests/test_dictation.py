@@ -16,10 +16,12 @@ class FakeRecorder:
         utterance: Utterance | None = None,
         *,
         start_error: Exception | None = None,
+        stop_error: Exception | None = None,
         stop_release: threading.Event | None = None,
     ) -> None:
         self.utterance = utterance
         self.start_error = start_error
+        self.stop_error = stop_error
         self.start_count = 0
         self.stop_count = 0
         self.cancel_count = 0
@@ -36,6 +38,8 @@ class FakeRecorder:
         self.stop_count += 1
         self.stop_started.set()
         self.stop_release.wait(timeout=5)
+        if self.stop_error is not None:
+            raise self.stop_error
         assert self.utterance is not None
         return self.utterance
 
@@ -119,6 +123,17 @@ class FakePaster:
             raise self.error
 
 
+class FakeNotifier:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.messages: list[str] = []
+        self.error = error
+
+    def notify(self, message: str) -> None:
+        self.messages.append(message)
+        if self.error is not None:
+            raise self.error
+
+
 def _utterance(
     tmp_path: Path, *, duration: float = 1.0, silent: bool = False, name: str = "utterance.wav"
 ) -> Utterance:
@@ -198,7 +213,14 @@ def test_empty_transcript_does_not_modify_clipboard_and_cleans_up(tmp_path: Path
     transcriber = FakeTranscriber("   ")
     clipboard = FakeClipboard()
     paster = FakePaster()
-    service = DictationService(FakeRecorder(utterance), transcriber, clipboard, paster)
+    notifier = FakeNotifier()
+    service = DictationService(
+        FakeRecorder(utterance),
+        transcriber,
+        clipboard,
+        paster,
+        notifier=notifier,
+    )
 
     async def scenario() -> None:
         await service.toggle()
@@ -210,6 +232,7 @@ def test_empty_transcript_does_not_modify_clipboard_and_cleans_up(tmp_path: Path
     assert clipboard.writes == []
     assert clipboard.ready_calls == 0
     assert paster.shortcuts == []
+    assert notifier.messages == []
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
@@ -228,13 +251,21 @@ def test_short_or_silent_utterance_skips_transcription_and_clipboard(tmp_path: P
         transcriber = FakeTranscriber("不应出现")
         clipboard = FakeClipboard()
         paster = FakePaster()
-        service = DictationService(FakeRecorder(utterance), transcriber, clipboard, paster)
+        notifier = FakeNotifier()
+        service = DictationService(
+            FakeRecorder(utterance),
+            transcriber,
+            clipboard,
+            paster,
+            notifier=notifier,
+        )
 
         asyncio.run(_run_full_session(service))
 
         assert transcriber.paths == []
         assert clipboard.writes == []
         assert paster.shortcuts == []
+        assert notifier.messages == []
         assert _state(service) is DictationState.IDLE
         assert not path.exists()
 
@@ -244,7 +275,14 @@ def test_session_failure_returns_to_idle_and_cleans_up(tmp_path: Path) -> None:
     transcriber = FakeTranscriber(RuntimeError("model failed"))
     clipboard = FakeClipboard()
     paster = FakePaster()
-    service = DictationService(FakeRecorder(utterance), transcriber, clipboard, paster)
+    notifier = FakeNotifier()
+    service = DictationService(
+        FakeRecorder(utterance),
+        transcriber,
+        clipboard,
+        paster,
+        notifier=notifier,
+    )
 
     async def scenario() -> None:
         await service.toggle()
@@ -255,13 +293,39 @@ def test_session_failure_returns_to_idle_and_cleans_up(tmp_path: Path) -> None:
 
     assert clipboard.writes == []
     assert paster.shortcuts == []
+    assert notifier.messages == ["转写失败：model failed"]
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
 
-def test_recorder_start_failure_stays_idle(tmp_path: Path) -> None:
+def test_recorder_stop_failure_returns_to_idle_and_notifies(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    recorder = FakeRecorder(utterance, stop_error=RuntimeError("pw-record failed"))
+    notifier = FakeNotifier()
+    service = DictationService(
+        recorder,
+        FakeTranscriber(),
+        FakeClipboard(),
+        FakePaster(),
+        notifier=notifier,
+    )
+
+    asyncio.run(_run_full_session(service))
+
+    assert notifier.messages == ["录音失败：pw-record failed"]
+    assert _state(service) is DictationState.IDLE
+
+
+def test_recorder_start_failure_stays_idle_and_notifies(tmp_path: Path) -> None:
     recorder = FakeRecorder(_utterance(tmp_path), start_error=RuntimeError("no microphone"))
-    service = DictationService(recorder, FakeTranscriber(), FakeClipboard(), FakePaster())
+    notifier = FakeNotifier()
+    service = DictationService(
+        recorder,
+        FakeTranscriber(),
+        FakeClipboard(),
+        FakePaster(),
+        notifier=notifier,
+    )
 
     async def scenario() -> None:
         await service.toggle()
@@ -269,6 +333,7 @@ def test_recorder_start_failure_stays_idle(tmp_path: Path) -> None:
     asyncio.run(scenario())
 
     assert _state(service) is DictationState.IDLE
+    assert notifier.messages == ["录音失败：no microphone"]
 
 
 def test_quit_while_recording_cancels_recorder_and_returns_idle(tmp_path: Path) -> None:
@@ -364,17 +429,42 @@ def test_paste_failure_returns_to_idle_and_keeps_clipboard(tmp_path: Path) -> No
     utterance = _utterance(tmp_path)
     clipboard = FakeClipboard()
     paster = FakePaster(RuntimeError("ydotoold 未运行"))
+    notifier = FakeNotifier()
     service = DictationService(
         FakeRecorder(utterance),
         FakeTranscriber("你好"),
         clipboard,
         paster,
+        notifier=notifier,
     )
 
     asyncio.run(_run_full_session(service))
 
     assert clipboard.writes == ["你好"]
     assert paster.shortcuts == [parse_shortcut("ctrl+shift+v")]
+    assert notifier.messages == ["粘贴失败：ydotoold 未运行"]
+    assert _state(service) is DictationState.IDLE
+    assert not utterance.audio_path.exists()
+
+
+def test_clipboard_write_failure_notifies_and_skips_ready_and_paste(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    clipboard = FakeClipboard(error=RuntimeError("wl-copy 失败"))
+    paster = FakePaster()
+    notifier = FakeNotifier()
+    service = DictationService(
+        FakeRecorder(utterance),
+        FakeTranscriber("你好"),
+        clipboard,
+        paster,
+        notifier=notifier,
+    )
+
+    asyncio.run(_run_full_session(service))
+
+    assert clipboard.ready_calls == 0
+    assert paster.shortcuts == []
+    assert notifier.messages == ["粘贴失败：wl-copy 失败"]
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 
@@ -383,11 +473,13 @@ def test_clipboard_readiness_failure_skips_paste_and_returns_to_idle(tmp_path: P
     utterance = _utterance(tmp_path)
     clipboard = FakeClipboard(ready_error=RuntimeError("剪贴板未就绪"))
     paster = FakePaster()
+    notifier = FakeNotifier()
     service = DictationService(
         FakeRecorder(utterance),
         FakeTranscriber("你好"),
         clipboard,
         paster,
+        notifier=notifier,
     )
 
     asyncio.run(_run_full_session(service))
@@ -395,6 +487,68 @@ def test_clipboard_readiness_failure_skips_paste_and_returns_to_idle(tmp_path: P
     assert clipboard.writes == ["你好"]
     assert clipboard.ready_calls == 1
     assert paster.shortcuts == []
+    assert notifier.messages == ["粘贴失败：剪贴板未就绪"]
+    assert _state(service) is DictationState.IDLE
+    assert not utterance.audio_path.exists()
+
+
+def test_notifications_disabled_suppresses_all_failure_notifications(tmp_path: Path) -> None:
+    failure_cases = [
+        "start",
+        "stop",
+        "transcribe",
+        "clipboard_write",
+        "clipboard_ready",
+        "paste",
+    ]
+    for name in failure_cases:
+        utterance = _utterance(tmp_path, name=f"{name}.wav")
+        notifier = FakeNotifier()
+        recorder = FakeRecorder(
+            utterance,
+            start_error=RuntimeError("start failed") if name == "start" else None,
+            stop_error=RuntimeError("stop failed") if name == "stop" else None,
+        )
+        transcriber = FakeTranscriber(
+            RuntimeError("transcribe failed") if name == "transcribe" else "你好"
+        )
+        clipboard = FakeClipboard(
+            RuntimeError("write failed") if name == "clipboard_write" else None,
+            ready_error=RuntimeError("ready failed") if name == "clipboard_ready" else None,
+        )
+        paster = FakePaster(RuntimeError("paste failed") if name == "paste" else None)
+        service = DictationService(
+            recorder,
+            transcriber,
+            clipboard,
+            paster,
+            notifier=notifier,
+            notifications=False,
+        )
+
+        if name == "start":
+            asyncio.run(service.toggle())
+        else:
+            asyncio.run(_run_full_session(service))
+
+        assert notifier.messages == [], name
+        assert _state(service) is DictationState.IDLE, name
+
+
+def test_notification_adapter_failure_does_not_crash_session(tmp_path: Path) -> None:
+    utterance = _utterance(tmp_path)
+    notifier = FakeNotifier(error=RuntimeError("notification bus unavailable"))
+    service = DictationService(
+        FakeRecorder(utterance),
+        FakeTranscriber(RuntimeError("model failed")),
+        FakeClipboard(),
+        FakePaster(),
+        notifier=notifier,
+    )
+
+    asyncio.run(_run_full_session(service))
+
+    assert notifier.messages == ["转写失败：model failed"]
     assert _state(service) is DictationState.IDLE
     assert not utterance.audio_path.exists()
 

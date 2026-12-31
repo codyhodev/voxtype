@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Protocol
 
 from voxtype.config import DEFAULT_PASTE_SHORTCUT
+from voxtype.notifications import Notifier
 from voxtype.paste import Paster, PasteShortcut, parse_shortcut
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,8 @@ class DictationService:
         paster: Paster,
         *,
         paste_shortcut: PasteShortcut | None = None,
+        notifier: Notifier | None = None,
+        notifications: bool = True,
     ) -> None:
         self._recorder = recorder
         self._transcriber = transcriber
@@ -64,6 +67,8 @@ class DictationService:
         self._paste_shortcut = (
             paste_shortcut if paste_shortcut is not None else parse_shortcut(DEFAULT_PASTE_SHORTCUT)
         )
+        self._notifier = notifier
+        self._notifications = notifications
         self._state = DictationState.IDLE
         self._session_task: asyncio.Task[None] | None = None
 
@@ -76,8 +81,9 @@ class DictationService:
             self._state = DictationState.RECORDING
             try:
                 self._recorder.start()
-            except Exception:
+            except Exception as exc:
                 logger.exception("启动录音失败")
+                await self._notify_failure(f"录音失败：{exc}")
                 self._state = DictationState.IDLE
         elif self._state is DictationState.RECORDING:
             self._state = DictationState.TRANSCRIBING
@@ -107,6 +113,14 @@ class DictationService:
             self._state = DictationState.IDLE
             self._session_task = None
 
+    async def _notify_failure(self, message: str) -> None:
+        if not self._notifications or self._notifier is None:
+            return
+        try:
+            await asyncio.to_thread(self._notifier.notify, message)
+        except Exception:
+            logger.exception("发送桌面通知失败：%s", message)
+
     async def _finish_session(self) -> None:
         utterance: Utterance | None = None
         stop_future = asyncio.ensure_future(asyncio.to_thread(self._recorder.stop))
@@ -120,14 +134,28 @@ class DictationService:
                     except Exception:
                         logger.exception("停止录音失败")
                 raise
+            except Exception as exc:
+                logger.exception("录音失败")
+                await self._notify_failure(f"录音失败：{exc}")
+                return
             if utterance.duration_seconds < MIN_UTTERANCE_DURATION_SECONDS or utterance.is_silent:
                 return
-            text = await asyncio.to_thread(self._transcriber.transcribe, utterance.audio_path)
+            try:
+                text = await asyncio.to_thread(self._transcriber.transcribe, utterance.audio_path)
+            except Exception as exc:
+                logger.exception("转写失败")
+                await self._notify_failure(f"转写失败：{exc}")
+                return
             transcript = text.strip()
             if not transcript:
                 return
-            await asyncio.to_thread(self._clipboard.write, transcript)
-            await asyncio.to_thread(self._clipboard.wait_until_ready, transcript)
+            try:
+                await asyncio.to_thread(self._clipboard.write, transcript)
+                await asyncio.to_thread(self._clipboard.wait_until_ready, transcript)
+            except Exception as exc:
+                logger.exception("粘贴失败")
+                await self._notify_failure(f"粘贴失败：{exc}")
+                return
             self._state = DictationState.PASTING
             paste_future = asyncio.ensure_future(
                 asyncio.to_thread(self._paster.paste, self._paste_shortcut)
@@ -141,6 +169,9 @@ class DictationService:
                     except Exception:
                         logger.exception("粘贴失败")
                 raise
+            except Exception as exc:
+                logger.exception("粘贴失败")
+                await self._notify_failure(f"粘贴失败：{exc}")
         except asyncio.CancelledError:
             raise
         except Exception:
