@@ -1,4 +1,5 @@
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -6,21 +7,29 @@ import pytest
 from voxtype.clipboard import WlClipboard
 
 
-def _install_fake_wl_copy(tmp_path: Path, *, exit_code: int = 0) -> Path:
+def _install_fake_wl_copy(
+    tmp_path: Path, *, exit_code: int = 0, hold_open_seconds: float = 0.0
+) -> Path:
     output = tmp_path / "clipboard.txt"
     script = tmp_path / "wl-copy"
-    script.write_text(
-        "\n".join(
+    lines = [
+        f"#!{sys.executable}",
+        "import os, sys, time",
+        "data = sys.stdin.read()",
+        f"with open({str(output)!r}, 'w', encoding='utf-8') as f:",
+        "    f.write(data)",
+    ]
+    if hold_open_seconds > 0:
+        lines.extend(
             [
-                f"#!{sys.executable}",
-                "import os, sys",
-                "data = sys.stdin.read()",
-                f"open({str(output)!r}, 'w', encoding='utf-8').write(data)",
-                f"sys.exit({exit_code})",
+                "pid = os.fork()",
+                "if pid == 0:",
+                f"    time.sleep({hold_open_seconds!r})",
+                "    os._exit(0)",
             ]
-        ),
-        encoding="utf-8",
-    )
+        )
+    lines.append(f"sys.exit({exit_code})")
+    script.write_text("\n".join(lines), encoding="utf-8")
     script.chmod(0o755)
     return output
 
@@ -44,3 +53,15 @@ def test_wl_clipboard_raises_when_wl_copy_fails(
 
     with pytest.raises(RuntimeError):
         WlClipboard().write("你好")
+
+
+def test_wl_clipboard_does_not_wait_for_wl_copy_background_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_fake_wl_copy(tmp_path, hold_open_seconds=5)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    started = time.monotonic()
+    WlClipboard().write("你好")
+
+    assert time.monotonic() - started < 2

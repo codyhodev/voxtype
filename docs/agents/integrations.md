@@ -1,0 +1,30 @@
+# 第三方集成约定
+
+当本次改动涉及 `dbus-next`、FunASR、`wl-copy` 或 `pw-record` 的调用方式时，先阅读本文件。第三方包源码位于 `.venv/lib/python3.12/site-packages/`（执行 `uv sync` 后），遇到行为不确定时先查本地源码与契约测试。
+
+## D-Bus（`dbus-next`）
+
+- 使用异步 `dbus_next.aio.message_bus.MessageBus`；daemon 启动、注册服务名和关闭逻辑在 `src/voxtype/dbus_daemon.py`。
+- `ServiceInterface` 的 `@method()` 装饰器在 mypy strict 下没有类型信息，需要 `# type: ignore[untyped-decorator]`。
+- `MessageBus.disconnect()` 与 `wait_for_disconnect()` 在 `dbus-next` 中缺少类型标注，调用处加 `# type: ignore[no-untyped-call]`。
+- `Toggle()` 必须立即返回：在方法内用 `asyncio.create_task` 调度后台听写任务，并保留任务引用直到完成。
+- 契约测试在 `tests/test_dbus_daemon.py` 中启动私有 `dbus-daemon --session`，不依赖用户当前桌面会话总线。
+
+## FunASR / PyTorch
+
+- `funasr` 在 PyPI 上未声明 PyTorch 依赖，且缺少类型存根；导入处使用 `# type: ignore[import-untyped]`。
+- PyTorch 通过仓库的 `cpu` / `cuda` extras 安装，来源固定在 `pyproject.toml` 的 `[tool.uv.sources]` 与 `[tool.uv.index]` 中；不要再执行 `uv pip install torch`，也不要让 CI 安装 extra。
+- `AutoModel` 只在 `FunASRTranscriber.load()` 中加载一次并在后续**转写**复用；`generate(input=..., language=...)` 返回 `list[dict[str, str]]`，取 `text` 字段拼接。
+- `iic/SenseVoiceSmall` 的输出包含 `<|zh|><|NEUTRAL|><|Speech|>...` 一类富文本标签，且 `<|nospeech|>` 表示无语音；处理逻辑集中在 `src/voxtype/transcriber.py`，富标签在存在时交给 `funasr.utils.postprocess_utils.rich_transcription_postprocess`。
+- 真实模型加载冒烟检查由 `tests/test_model_smoke.py` 提供，仅在设置 `VOXTYPE_RUN_MODEL_SMOKE=1` 时运行，不在 CI 中执行。
+
+## `wl-copy`
+
+- 真实 `wl-copy` 会 fork 后台进程继续持有继承的 stdout/stderr；如果以管道捕获输出（例如 `capture_output=True`），`subprocess.run` 可能等待子进程关闭 fd 而挂起。
+- `src/voxtype/clipboard.py` 因此把 `stdout` 与 `stderr` 设为 `subprocess.DEVNULL`，并在 `-c` 失败时抛出 `RuntimeError`。
+- 契约测试的假 `wl-copy` 会 fork 一个短暂持有输出 fd 的子进程，见 `tests/test_clipboard.py` 的 `test_wl_clipboard_does_not_wait_for_wl_copy_background_process`。
+
+## `pw-record`
+
+- 录音器在 `src/voxtype/recorder.py` 中以 `pw-record` 输出 16kHz、单声道、16 位 WAV；停止录音通过结束子进程完成，录音文件由 `DictationService` 在会话结束或失败后清理。
+- 录音过短、静音与空转写都静默回到空闲态且不修改剪贴板；相关契约与状态机测试分别在 `tests/test_recorder.py` 与 `tests/test_dictation.py`。

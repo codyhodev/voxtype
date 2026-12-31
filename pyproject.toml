@@ -10,6 +10,16 @@ dependencies = [
     "pyyaml>=6.0.5",
 ]
 
+[project.optional-dependencies]
+cpu = [
+    "torch",
+    "torchaudio",
+]
+cuda = [
+    "torch",
+    "torchaudio",
+]
+
 [project.scripts]
 voxtype = "voxtype:main"
 
@@ -31,6 +41,29 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu126", extra = "cuda" },
+]
+torchaudio = [
+    { index = "pytorch-cpu", extra = "cpu" },
+    { index = "pytorch-cu126", extra = "cuda" },
+]
+
+[tool.uv]
+conflicts = [[{ extra = "cpu" }, { extra = "cuda" }]]
 
 [tool.mypy]
 python_version = "3.12"

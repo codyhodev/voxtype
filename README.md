@@ -14,16 +14,27 @@ Linux Wayland 下的本地语音输入助手。
 - Linux（面向 Wayland 桌面）
 - Python 3.12 或更高版本
 - `uv`
-- PyTorch：FunASR 推理所需的运行时依赖。请根据 CPU 或 GPU 环境按 [PyTorch 官方说明](https://pytorch.org/get-started/locally/) 安装，例如在仓库环境执行 `uv pip install torch torchaudio`。
+- PyTorch：FunASR 推理所需的运行时依赖，已按 CPU / CUDA 区分为 `uv` 可选依赖 extras：
+  - `cpu`：从 PyTorch CPU 索引安装 `torch` 与 `torchaudio`，适合使用 `device: cpu`。
+  - `cuda`：从 PyTorch CUDA 12.6 索引安装 `torch` 与 `torchaudio`，适合使用 `device: cuda` 或 `device: cuda:0`。
 
 ## 安装与运行
 
 在仓库根目录执行：
 
+按推理设备选择对应 extra 安装依赖：
+
 ```bash
-uv sync
+# CPU 推理
+uv sync --extra cpu
+
+# 或 CUDA 12.6 GPU 推理
+uv sync --extra cuda
+
 uv run voxtype --help
 ```
+
+`cpu` 与 `cuda` 两个 extra 互斥，不能同时安装；之后通过 `uv run ...` 执行命令时会保留已安装的 extra。
 
 首次使用前必须执行一次 `voxtype init`：
 
@@ -118,7 +129,13 @@ uv run mypy src tests
 uv run pytest
 ```
 
-CI 会在推送到 `main` 与创建 pull request 时运行相同检查。
+CI 会在推送到 `main` 与创建 pull request 时运行相同检查；CI 不安装 PyTorch extra，也不运行真实模型加载检查。
+
+安装好对应的 PyTorch extra 并执行 `voxtype init` 后，可以手动运行一次真实的 FunASR 模型加载冒烟检查（不在 CI 中运行）：
+
+```bash
+VOXTYPE_RUN_MODEL_SMOKE=1 uv run pytest tests/test_model_smoke.py
+```
 
 ## 配置
 
