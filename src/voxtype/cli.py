@@ -38,12 +38,14 @@ def _default_toggle_client() -> None:
     asyncio.run(send_toggle())
 
 
-def _default_daemon_runner(service: DictationService) -> int:
+def _default_daemon_runner(service: DictationService, *, ui_language: str = "zh") -> int:
     try:
-        asyncio.run(run_daemon(service))
+        while True:
+            restart_requested = asyncio.run(run_daemon(service, ui_language=ui_language))
+            if not restart_requested:
+                return 0
     except KeyboardInterrupt:
         return 0
-    return 0
 
 
 def build_parser(
@@ -65,7 +67,6 @@ def build_parser(
     clipboard_writer = clipboard if clipboard is not None else WlClipboard()
     paster = paster if paster is not None else YdotoolPaster()
     notifier = notifier if notifier is not None else FreedesktopNotifier()
-    runner = daemon_runner or _default_daemon_runner
     trigger = toggle_client or _default_toggle_client
     parser = argparse.ArgumentParser(prog="voxtype", description="Linux Wayland 本地语音输入助手")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -88,7 +89,7 @@ def build_parser(
             clipboard=clipboard_writer,
             paster=paster,
             notifier=notifier,
-            daemon_runner=runner,
+            daemon_runner=daemon_runner,
         )
     )
 
@@ -138,7 +139,7 @@ def _handle_daemon(
     clipboard: Clipboard,
     paster: Paster,
     notifier: Notifier,
-    daemon_runner: DaemonRunner,
+    daemon_runner: DaemonRunner | None,
 ) -> int:
     try:
         config = load_config()
@@ -172,7 +173,9 @@ def _handle_daemon(
         notifier=notifier,
         notifications=config.notifications,
     )
-    return daemon_runner(service)
+    if daemon_runner is not None:
+        return daemon_runner(service)
+    return _default_daemon_runner(service, ui_language=config.ui_language)
 
 
 def _handle_toggle(

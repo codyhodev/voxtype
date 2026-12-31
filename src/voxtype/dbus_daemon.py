@@ -1,12 +1,16 @@
 import asyncio
 import logging
 import signal
+from collections.abc import Callable
 from typing import Protocol
 
 from dbus_next.aio.message_bus import MessageBus
 from dbus_next.constants import MessageType
 from dbus_next.message import Message
 from dbus_next.service import ServiceInterface, method
+
+from voxtype.dictation import DictationService
+from voxtype.tray import SniTray, tray_state_for_dictation
 
 logger = logging.getLogger(__name__)
 
@@ -74,9 +78,33 @@ async def run_daemon(
     *,
     bus_address: str | None = None,
     stop_event: asyncio.Event | None = None,
-) -> None:
-    bus = await start_daemon_bus(service, bus_address=bus_address)
+    ui_language: str = "zh",
+) -> bool:
     stop = stop_event or asyncio.Event()
+    restart_requested = False
+
+    def request_restart() -> None:
+        nonlocal restart_requested
+        restart_requested = True
+        stop.set()
+
+    tray = SniTray(
+        ui_language=ui_language,
+        on_quit=stop.set,
+        on_restart=request_restart,
+    )
+    bus = await start_daemon_bus(service, bus_address=bus_address)
+    remove_listener: Callable[[], None] | None = None
+    if isinstance(service, DictationService):
+        tray.set_state(tray_state_for_dictation(service.state))
+        remove_listener = service.add_state_listener(
+            lambda state: tray.set_state(tray_state_for_dictation(state))
+        )
+    try:
+        await tray.start(bus)
+    except Exception:
+        logger.exception("启动托盘失败")
+
     loop = asyncio.get_running_loop()
     registered_signals: list[signal.Signals] = []
     for sig in (signal.SIGINT, signal.SIGTERM):
@@ -98,11 +126,18 @@ async def run_daemon(
     finally:
         for sig in registered_signals:
             loop.remove_signal_handler(sig)
+        if remove_listener is not None:
+            remove_listener()
+        try:
+            await tray.stop()
+        except Exception:
+            logger.exception("关闭托盘失败")
         try:
             await service.quit()
         except Exception:
             logger.exception("关闭听写服务失败")
         bus.disconnect()  # type: ignore[no-untyped-call]
+    return restart_requested
 
 
 async def _connect(bus_address: str | None) -> MessageBus:

@@ -39,6 +39,14 @@
 - `_handle_daemon` 在模型加载失败时按 `notifications` 配置发送通知，然后仍以非零状态退出。
 - 测试使用 fake `Notifier`；`tests/test_notifications.py` 在私有 `dbus-daemon` session bus 上导出假的 `org.freedesktop.Notifications` 服务验证适配器契约，不依赖真实桌面通知服务。
 
+## SNI 托盘（`org.kde.StatusNotifierItem`）
+
+- `src/voxtype/tray.py` 直接使用 `dbus-next` 在 daemon 已有的 session D-Bus 连接上实现 SNI 与 DBusMenu，不引入 GTK/Qt/pystray；`StatusNotifierItem` 导出在 `/StatusNotifierItem`，菜单导出在 `/StatusNotifierMenu`（`com.canonical.dbusmenu`），并请求 `org.kde.StatusNotifierItem-<pid>-1` 服务名后向 `org.kde.StatusNotifierWatcher` 的 `RegisterStatusNotifierItem` 注册。
+- 托盘图标使用内嵌生成的 ARGB32 `IconPixmap`（同时提供区分状态的 `IconName`），三态为 `TrayState.IDLE`、`TrayState.RECORDING`、`TrayState.BUSY`；`tray_state_for_dictation()` 将 `DictationState` 的 `TRANSCRIBING`/`PASTING` 映射为 `BUSY`。
+- `DictationService` 通过 `add_state_listener()` 通知状态变化，`run_daemon()` 创建 `SniTray`、订阅状态并把 `set_state()` 接到托盘；左键 `Activate()` 等 SNI 方法为空操作，右键菜单只含“退出”（停止 daemon）与“重启”（重新进入 daemon 运行循环），标签随 `ui_language` 切换。
+- 没有 SNI host 时 `SniTray.start()` 不得抛出异常或阻塞 daemon；它会 `AddMatch` 监听 `org.freedesktop.DBus.NameOwnerChanged`，host 稍后出现时自动重新注册；`stop()` 清理消息处理器、待处理注册任务与导出对象。
+- 契约测试在 `tests/test_tray.py` 中复用私有 `dbus-daemon --session`，用假 `org.kde.StatusNotifierWatcher` 验证注册、三态属性、菜单动作、左键无动作及无 host/延迟出现 host 的容忍行为，不依赖真实桌面。
+
 ## `pw-record`
 
 - 录音器在 `src/voxtype/recorder.py` 中以 `pw-record` 输出 16kHz、单声道、16 位 WAV；停止录音通过结束子进程完成，录音文件由 `DictationService` 在会话结束或失败后清理。

@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -48,6 +49,9 @@ class Clipboard(Protocol):
     def wait_until_ready(self, text: str) -> None: ...
 
 
+StateListener = Callable[[DictationState], None]
+
+
 class DictationService:
     def __init__(
         self,
@@ -70,22 +74,44 @@ class DictationService:
         self._notifier = notifier
         self._notifications = notifications
         self._state = DictationState.IDLE
+        self._state_listeners: list[StateListener] = []
         self._session_task: asyncio.Task[None] | None = None
 
     @property
     def state(self) -> DictationState:
         return self._state
 
+    def add_state_listener(self, listener: StateListener) -> Callable[[], None]:
+        self._state_listeners.append(listener)
+
+        def remove() -> None:
+            try:
+                self._state_listeners.remove(listener)
+            except ValueError:
+                pass
+
+        return remove
+
+    def _set_state(self, state: DictationState) -> None:
+        if state is self._state:
+            return
+        self._state = state
+        for listener in list(self._state_listeners):
+            try:
+                listener(state)
+            except Exception:
+                logger.exception("听写状态监听器失败")
+
     async def toggle(self) -> None:
         if self._state is DictationState.IDLE:
-            self._state = DictationState.RECORDING
+            self._set_state(DictationState.RECORDING)
             try:
                 self._recorder.start()
             except Exception as exc:
                 logger.exception("启动录音失败")
                 await self._fail_session(f"录音失败：{exc}")
         elif self._state is DictationState.RECORDING:
-            self._state = DictationState.TRANSCRIBING
+            self._set_state(DictationState.TRANSCRIBING)
             self._session_task = asyncio.create_task(self._finish_session())
 
     async def wait_until_idle(self) -> None:
@@ -100,7 +126,7 @@ class DictationService:
                 await asyncio.to_thread(self._recorder.cancel)
             except Exception:
                 logger.exception("取消录音失败")
-            self._state = DictationState.IDLE
+            self._set_state(DictationState.IDLE)
         elif self._state in (DictationState.TRANSCRIBING, DictationState.PASTING):
             task = self._session_task
             if task is not None:
@@ -109,11 +135,11 @@ class DictationService:
                     await task
                 except asyncio.CancelledError:
                     pass
-            self._state = DictationState.IDLE
+            self._set_state(DictationState.IDLE)
             self._session_task = None
 
     async def _fail_session(self, message: str, utterance: Utterance | None = None) -> None:
-        self._state = DictationState.IDLE
+        self._set_state(DictationState.IDLE)
         if utterance is not None:
             utterance.audio_path.unlink(missing_ok=True)
         if not self._notifications or self._notifier is None:
@@ -160,7 +186,7 @@ class DictationService:
                 logger.exception("剪贴板就绪失败")
                 await self._fail_session(f"剪贴板就绪失败：{exc}", utterance)
                 return
-            self._state = DictationState.PASTING
+            self._set_state(DictationState.PASTING)
             paste_future = asyncio.ensure_future(
                 asyncio.to_thread(self._paster.paste, self._paste_shortcut)
             )
@@ -183,4 +209,4 @@ class DictationService:
         finally:
             if utterance is not None:
                 utterance.audio_path.unlink(missing_ok=True)
-            self._state = DictationState.IDLE
+            self._set_state(DictationState.IDLE)

@@ -7,7 +7,7 @@ Linux Wayland 下的本地语音输入助手。
 - 项目由 [`uv`](https://docs.astral.sh/uv/) 管理，提供可执行的 `voxtype` 命令。
 - 已提供 `init`、`daemon`、`toggle` 三个子命令：`voxtype init` 负责配置生成、FunASR 模型下载与系统依赖检查；`voxtype daemon` 作为手动启动的前台常驻进程加载配置和 FunASR 模型，并通过 session D-Bus 暴露 `Toggle()` 方法；`voxtype toggle` 通过 D-Bus 触发一次**听写会话**，完成 PipeWire 录音、FunASR 离线**转写**、把**转写文本**写入剪贴板，再通过 `ydotool` 模拟配置的**粘贴快捷键**自动粘贴到当前光标位置。
 - 模型加载、录音、**转写**或粘贴失败时，默认通过 Freedesktop 通知服务（`org.freedesktop.Notifications`）发送包含错误信息的桌面通知；可在配置中设置 `notifications: false` 关闭。
-- 当前版本不显示托盘图标；该能力将在后续版本补充。
+- `voxtype daemon` 通过 session D-Bus 直接实现 SNI（`org.kde.StatusNotifierItem`）托盘图标，固定启用且不依赖 GTK/Qt/pystray 等 GUI 工具包；图标反映**听写会话**的空闲、录音中、转写/粘贴中三种状态，左键点击不执行任何动作，右键菜单只保留“退出”和“重启”。缺少 SNI host 时 daemon 仍正常运行。
 - 已配置 ruff、mypy 与 GitHub Actions CI 检查。
 
 ## 环境要求
@@ -102,10 +102,26 @@ dbus-send --session --type=method_call \
 
 示例命令假设 `voxtype` 已在环境的 `PATH` 中；若在仓库内通过 `uv run` 使用，请使用带 `--directory` 的绝对路径形式。
 
+## 系统托盘（SNI）与前置条件
+
+`voxtype daemon` 随进程固定启用托盘图标，没有启用/禁用配置项。托盘通过 session D-Bus 注册 `org.kde.StatusNotifierItem`（对象路径 `/StatusNotifierItem`）与 `com.canonical.dbusmenu`（对象路径 `/StatusNotifierMenu`），并向 `org.kde.StatusNotifierWatcher` 注册：
+
+- 图标随**听写会话**状态切换：空闲、录音中、转写/粘贴中三态可区分。
+- 左键点击托盘图标不执行任何动作，不会触发**听写会话**。
+- 右键菜单只提供“退出”和“重启”，菜单文字由 `ui_language` 决定。
+- 桌面不存在 `org.kde.StatusNotifierWatcher`（SNI host）时 daemon 仍正常运行；若 host 稍后出现，daemon 会自动补注册托盘。
+
+托盘依赖桌面环境提供 SNI host：
+
+- **KDE Plasma** 原生支持 SNI host，无需额外组件。
+- **GNOME** 通常需要安装并启用 AppIndicator / KStatusNotifierItem 扩展（例如 “AppIndicator and KStatusNotifierItem Support”），否则不会显示托盘图标。
+- 其他支持 SNI 的桌面或状态栏（如部分 Waybar 配置）也可作为 SNI host；没有 host 时不会影响 `voxtype toggle` 和 daemon 的其他功能。
+
 ## 系统前置条件
 
 除了 Python 与 `uv`，还需要准备以下系统组件：
 
+- **SNI host（可选）**：用于显示托盘图标；KDE 原生支持，GNOME 通常需要 AppIndicator/KStatusNotifierItem 扩展。缺少时 daemon 仍可正常使用。
 - **PipeWire**：提供 `pw-record`，用于录制语音片段。
 - **wl-clipboard**：提供 `wl-copy` 与 `wl-paste`，分别用于将**转写文本**写入 Wayland 剪贴板，以及确认新**转写文本**已成为剪贴板内容后再触发粘贴；缺少 `wl-paste` 时无法确认剪贴板就绪，粘贴会失败。
 - **ydotool**：提供 `ydotool` 与 `ydotoold`，用于在剪贴板就绪后模拟配置的**粘贴快捷键**（默认 `Ctrl+Shift+V`）。
