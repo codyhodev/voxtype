@@ -6,6 +6,18 @@ class _FunASRModel(Protocol):
     def generate(self, *, input: str, language: str) -> object: ...
 
 
+_MISSING_PYTORCH_MESSAGE = (
+    "缺少 PyTorch：FunASR 加载模型需要 PyTorch。"
+    "请按推理设备安装依赖后重试："
+    "CPU 执行 `uv sync --extra cpu` 或 `uv tool install --force './[cpu]'`；"
+    "CUDA 12.6 执行 `uv sync --extra cuda` 或 `uv tool install --force './[cuda]'`。"
+)
+
+
+def _is_missing_pytorch_error(error: ModuleNotFoundError) -> bool:
+    return error.name == "torch" or "PyTorch" in str(error)
+
+
 class FunASRTranscriber:
     def __init__(self, *, model_id: str, device: str, language: str) -> None:
         self._model_id = model_id
@@ -16,9 +28,14 @@ class FunASRTranscriber:
     def load(self) -> None:
         if self._model is not None:
             return
-        from funasr import AutoModel  # type: ignore[import-untyped]
+        try:
+            from funasr import AutoModel  # type: ignore[import-untyped]
 
-        model = AutoModel(model=self._model_id, device=self._device)
+            model = AutoModel(model=self._model_id, device=self._device)
+        except ModuleNotFoundError as exc:
+            if _is_missing_pytorch_error(exc):
+                raise RuntimeError(_MISSING_PYTORCH_MESSAGE) from exc
+            raise
         self._model = cast(_FunASRModel, model)
 
     def transcribe(self, audio_path: Path) -> str:

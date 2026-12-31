@@ -37,6 +37,20 @@ uv run voxtype --help
 
 `cpu` 与 `cuda` 两个 extra 互斥，不能同时安装；之后通过 `uv run ...` 执行命令时会保留已安装的 extra。
 
+也可以把 `voxtype` 安装为全局 `uv` 工具。`uv tool install ./` 不会安装可选 extra，必须显式指定与推理设备匹配的 extra，否则运行时会因缺少 PyTorch 失败：
+
+```bash
+# CPU 推理
+uv tool install './[cpu]'
+
+# 或 CUDA 12.6 GPU 推理
+uv tool install './[cuda]'
+
+voxtype --help
+```
+
+已安装过缺少 PyTorch 的版本时，用相同命令加上 `--force` 重装（例如 `uv tool install --force './[cpu]'`）。
+
 首次使用前必须执行一次 `voxtype init`：
 
 ```bash
@@ -48,6 +62,7 @@ uv run voxtype init
 1. 在配置文件不存在时创建默认 YAML 配置；如果配置文件已存在，则保持原文件内容不变，不会覆盖你的自定义设置。
 2. 按配置中的 `model` 值下载 FunASR 模型（默认使用 ModelScope 缓存，需要网络）。
 3. 检查 `pw-record`、`wl-copy`、`ydotool`、`ydotoold` 四个系统前置命令；若存在缺失项，会逐项输出缺失命令与可操作提示，并返回非零退出码。
+4. 检查 PyTorch 是否可用；若缺失，会输出按推理设备选择 `cpu` / `cuda` extra 的 `uv sync` 与 `uv tool install` 安装命令，并返回非零退出码。
 
 ## 使用流程
 
@@ -57,7 +72,7 @@ uv run voxtype init
 uv run voxtype daemon
 ```
 
-daemon 启动时会读取 YAML 配置并立即加载 FunASR 模型到进程内复用；启动阶段不会重复执行系统依赖预检。若模型加载失败，daemon 会向标准错误输出原因，并在 `notifications: true` 时发送桌面通知，随后以非零退出码退出。模型加载完成后，在另一个终端或通过桌面快捷键触发听写：
+daemon 启动时会读取 YAML 配置并立即加载 FunASR 模型到进程内复用；启动阶段不会重复执行系统依赖预检。若模型加载失败，daemon 会向标准错误输出原因，并在 `notifications: true` 时发送桌面通知，随后以非零退出码退出；缺少 PyTorch 时错误信息会提示使用对应的 `cpu` / `cuda` extra 重新安装。模型加载完成后，在另一个终端或通过桌面快捷键触发听写：
 
 ```bash
 uv run voxtype toggle

@@ -9,7 +9,11 @@ from typing import cast
 from voxtype.clipboard import WlClipboard
 from voxtype.config import Config, load_config, write_default_config_if_missing
 from voxtype.dbus_daemon import run_daemon, send_toggle
-from voxtype.dependencies import DependencyChecker, SystemDependencyChecker
+from voxtype.dependencies import (
+    DependencyChecker,
+    PyTorchDependencyChecker,
+    SystemDependencyChecker,
+)
 from voxtype.dictation import Clipboard, DictationService, Recorder, Transcriber
 from voxtype.i18n import UiLanguage
 from voxtype.models import ModelScopeModelStore, ModelStore
@@ -65,6 +69,7 @@ def build_parser(
     dependency_checker: DependencyChecker | None = None,
     model_store: ModelStore | None = None,
     *,
+    python_dependency_checker: DependencyChecker | None = None,
     recorder_factory: RecorderFactory | None = None,
     transcriber_factory: TranscriberFactory | None = None,
     clipboard: Clipboard | None = None,
@@ -75,6 +80,7 @@ def build_parser(
     process_restarter: ProcessRestarter | None = None,
 ) -> argparse.ArgumentParser:
     checker = dependency_checker or SystemDependencyChecker()
+    python_checker = python_dependency_checker or PyTorchDependencyChecker()
     store = model_store or ModelScopeModelStore()
     recorder_factory = recorder_factory or _default_recorder_factory
     transcriber_factory = transcriber_factory or _default_transcriber_factory
@@ -89,7 +95,12 @@ def build_parser(
         "init", help="生成默认配置、下载模型并检查系统依赖（不覆盖已有配置）"
     )
     init_parser.set_defaults(
-        handler=partial(_handle_init, dependency_checker=checker, model_store=store)
+        handler=partial(
+            _handle_init,
+            dependency_checker=checker,
+            python_dependency_checker=python_checker,
+            model_store=store,
+        )
     )
 
     daemon_parser = subparsers.add_parser(
@@ -118,6 +129,7 @@ def _handle_init(
     _args: argparse.Namespace,
     *,
     dependency_checker: DependencyChecker,
+    python_dependency_checker: DependencyChecker,
     model_store: ModelStore,
 ) -> int:
     config_path, created = write_default_config_if_missing()
@@ -147,7 +159,15 @@ def _handle_init(
             print(f"- {dependency.command}：{dependency.hint}", file=sys.stderr)
     else:
         print("系统依赖检查通过")
-    return 0 if model_ready and not missing else 1
+
+    missing_python = python_dependency_checker.missing_dependencies()
+    if missing_python:
+        print("缺少以下运行依赖：", file=sys.stderr)
+        for dependency in missing_python:
+            print(f"- {dependency.command}：{dependency.hint}", file=sys.stderr)
+    else:
+        print("运行依赖检查通过")
+    return 0 if model_ready and not missing and not missing_python else 1
 
 
 def _handle_daemon(
@@ -220,6 +240,7 @@ def main(
     *,
     dependency_checker: DependencyChecker | None = None,
     model_store: ModelStore | None = None,
+    python_dependency_checker: DependencyChecker | None = None,
     recorder_factory: RecorderFactory | None = None,
     transcriber_factory: TranscriberFactory | None = None,
     clipboard: Clipboard | None = None,
@@ -232,6 +253,7 @@ def main(
     parser = build_parser(
         dependency_checker=dependency_checker,
         model_store=model_store,
+        python_dependency_checker=python_dependency_checker,
         recorder_factory=recorder_factory,
         transcriber_factory=transcriber_factory,
         clipboard=clipboard,

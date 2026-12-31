@@ -42,7 +42,12 @@ def test_init_downloads_default_model_when_dependencies_present(
     checker = FakeDependencyChecker()
     store = FakeModelStore()
 
-    exit_code = main(["init"], dependency_checker=checker, model_store=store)
+    exit_code = main(
+        ["init"],
+        dependency_checker=checker,
+        python_dependency_checker=FakeDependencyChecker(),
+        model_store=store,
+    )
 
     assert exit_code == 0
     assert store.downloaded == ["iic/SenseVoiceSmall"]
@@ -57,7 +62,12 @@ def test_init_reports_missing_dependencies_and_returns_nonzero(
     checker = FakeDependencyChecker(missing=["pw-record", "ydotoold"])
     store = FakeModelStore()
 
-    exit_code = main(["init"], dependency_checker=checker, model_store=store)
+    exit_code = main(
+        ["init"],
+        dependency_checker=checker,
+        python_dependency_checker=FakeDependencyChecker(),
+        model_store=store,
+    )
 
     captured = capsys.readouterr()
     report = captured.out + captured.err
@@ -67,6 +77,39 @@ def test_init_reports_missing_dependencies_and_returns_nonzero(
     assert "ydotoold" in report
     assert "启动 ydotoold 守护进程" in report
     assert "wl-copy" not in report
+    assert store.downloaded == ["iic/SenseVoiceSmall"]
+
+
+def test_init_reports_missing_python_dependency_and_returns_nonzero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    checker = FakeDependencyChecker()
+    store = FakeModelStore()
+
+    class MissingPyTorchChecker:
+        def missing_dependencies(self) -> list[Dependency]:
+            return [
+                Dependency(
+                    command="PyTorch",
+                    hint="请执行 `uv tool install --force './[cpu]'`。",
+                )
+            ]
+
+    exit_code = main(
+        ["init"],
+        dependency_checker=checker,
+        python_dependency_checker=MissingPyTorchChecker(),
+        model_store=store,
+    )
+
+    captured = capsys.readouterr()
+    report = captured.out + captured.err
+    assert exit_code != 0
+    assert "PyTorch" in report
+    assert "uv tool install --force './[cpu]'" in report
+    assert "系统依赖检查通过" in report
     assert store.downloaded == ["iic/SenseVoiceSmall"]
 
 
@@ -81,7 +124,12 @@ def test_init_downloads_model_from_existing_config(
     checker = FakeDependencyChecker()
     store = FakeModelStore()
 
-    exit_code = main(["init"], dependency_checker=checker, model_store=store)
+    exit_code = main(
+        ["init"],
+        dependency_checker=checker,
+        python_dependency_checker=FakeDependencyChecker(),
+        model_store=store,
+    )
 
     assert exit_code == 0
     assert store.downloaded == ["custom/model"]
@@ -100,6 +148,7 @@ def test_init_reports_invalid_config(
     exit_code = main(
         ["init"],
         dependency_checker=FakeDependencyChecker(),
+        python_dependency_checker=FakeDependencyChecker(),
         model_store=store,
     )
 
@@ -118,7 +167,12 @@ def test_init_reports_model_download_failure(
     checker = FakeDependencyChecker()
     store = FakeModelStore(error=RuntimeError("network unavailable"))
 
-    exit_code = main(["init"], dependency_checker=checker, model_store=store)
+    exit_code = main(
+        ["init"],
+        dependency_checker=checker,
+        python_dependency_checker=FakeDependencyChecker(),
+        model_store=store,
+    )
 
     captured = capsys.readouterr()
     assert exit_code != 0
@@ -141,6 +195,7 @@ def test_init_creates_default_config(tmp_path: Path, monkeypatch: pytest.MonkeyP
     exit_code = main(
         ["init"],
         dependency_checker=FakeDependencyChecker(),
+        python_dependency_checker=FakeDependencyChecker(),
         model_store=FakeModelStore(),
     )
 
@@ -168,6 +223,7 @@ def test_init_preserves_existing_config(tmp_path: Path, monkeypatch: pytest.Monk
     exit_code = main(
         ["init"],
         dependency_checker=FakeDependencyChecker(),
+        python_dependency_checker=FakeDependencyChecker(),
         model_store=FakeModelStore(),
     )
 

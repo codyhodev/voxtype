@@ -17,6 +17,7 @@
 - `AutoModel` 只在 `FunASRTranscriber.load()` 中加载一次并在后续**转写**复用；`generate(input=..., language=...)` 返回 `list[dict[str, str]]`，取 `text` 字段拼接。
 - `iic/SenseVoiceSmall` 的输出包含 `<|zh|><|NEUTRAL|><|Speech|>...` 一类富文本标签，且 `<|nospeech|>` 表示无语音；处理逻辑集中在 `src/voxtype/transcriber.py`，富标签在存在时交给 `funasr.utils.postprocess_utils.rich_transcription_postprocess`。
 - 真实模型加载冒烟检查由 `tests/test_model_smoke.py` 提供，仅在设置 `VOXTYPE_RUN_MODEL_SMOKE=1` 时运行，不在 CI 中执行。
+- 通过 `uv tool install ./` 安装不会包含可选 extra，因此 README 明确全局工具需使用 `uv tool install './[cpu]'` 或 `'./[cuda]'`；`voxtype init` 通过 `PyTorchDependencyChecker` 提前检查 PyTorch，`FunASRTranscriber.load()` 会把 FunASR 抛出的缺少 `torch` 的 `ModuleNotFoundError` 转换为包含对应安装命令的中文 `RuntimeError`。
 - **转写**在守护线程中执行，取消**听写会话**（退出或重启）时不必等待阻塞中的**转写**调用返回；临时**语音片段**仍会在会话取消后立即清理。
 
 ## `wl-copy`

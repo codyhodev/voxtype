@@ -1,3 +1,4 @@
+import importlib.util
 import shutil
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -44,3 +45,26 @@ class SystemDependencyChecker:
             for dependency in self._dependencies
             if shutil.which(dependency.command) is None
         ]
+
+
+class PyTorchDependencyChecker:
+    def missing_dependencies(self) -> list[Dependency]:
+        if _torch_is_available():
+            return []
+        return [
+            Dependency(
+                command="PyTorch",
+                hint=(
+                    "FunASR 推理需要 PyTorch。CPU 请执行 `uv sync --extra cpu` 或 "
+                    "`uv tool install --force './[cpu]'`；CUDA 12.6 请执行 "
+                    "`uv sync --extra cuda` 或 `uv tool install --force './[cuda]'`。"
+                ),
+            )
+        ]
+
+
+def _torch_is_available() -> bool:
+    try:
+        return importlib.util.find_spec("torch") is not None
+    except (ImportError, ValueError):
+        return False

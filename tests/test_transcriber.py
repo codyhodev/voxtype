@@ -128,3 +128,26 @@ def test_funasr_transcriber_treats_nospeech_as_empty(
     transcriber.load()
 
     assert transcriber.transcribe(tmp_path / "utterance.wav") == ""
+
+
+def test_funasr_transcriber_reports_actionable_error_when_torch_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class MissingPyTorchFunASR(ModuleType):
+        def __getattr__(self, name: str) -> Any:
+            if name == "AutoModel":
+                raise ModuleNotFoundError(
+                    "FunASR requires PyTorch before using AutoModel.",
+                    name="torch",
+                )
+            raise AttributeError(name)
+
+    monkeypatch.setitem(sys.modules, "funasr", MissingPyTorchFunASR("funasr"))
+    transcriber = FunASRTranscriber(model_id="m", device="cpu", language="auto")
+
+    with pytest.raises(RuntimeError, match="缺少 PyTorch") as exc_info:
+        transcriber.load()
+
+    message = str(exc_info.value)
+    assert "uv tool install --force './[cpu]'" in message
+    assert "uv tool install --force './[cuda]'" in message
