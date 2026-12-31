@@ -1,5 +1,9 @@
+import re
 from pathlib import Path
 from typing import Protocol, cast
+
+_RICH_TAG_PATTERN = re.compile(r"<\|[^|]+\|>")
+_LANGUAGE_TAGS = frozenset({"<|zh|>", "<|en|>", "<|yue|>", "<|ja|>", "<|ko|>"})
 
 
 class _FunASRModel(Protocol):
@@ -70,4 +74,8 @@ def _postprocess_text(text: str) -> str:
         )
     except Exception:
         return text
-    return str(rich_transcription_postprocess(text))
+    sanitized = _RICH_TAG_PATTERN.sub(
+        lambda match: match.group(0) if match.group(0) in _LANGUAGE_TAGS else "",
+        text,
+    )
+    return str(rich_transcription_postprocess(sanitized))

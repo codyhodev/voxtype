@@ -110,7 +110,52 @@ def test_funasr_transcriber_postprocesses_sensevoice_rich_tags(
     transcriber.load()
 
     assert transcriber.transcribe(tmp_path / "utterance.wav") == "你好"
-    assert processed == ["<|zh|><|NEUTRAL|><|Speech|><|woitn|>你好"]
+    assert processed == ["<|zh|>你好"]
+
+
+@pytest.mark.parametrize(
+    "rich_tag",
+    [
+        "<|HAPPY|>",
+        "<|SAD|>",
+        "<|ANGRY|>",
+        "<|FEARFUL|>",
+        "<|DISGUSTED|>",
+        "<|SURPRISED|>",
+        "<|BGM|>",
+        "<|Applause|>",
+        "<|Laughter|>",
+        "<|Cry|>",
+        "<|Sneeze|>",
+        "<|Cough|>",
+    ],
+)
+def test_funasr_transcriber_does_not_turn_sensevoice_annotations_into_emoji(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rich_tag: str
+) -> None:
+    import importlib
+
+    real_postprocess = importlib.import_module(
+        "funasr.utils.postprocess_utils"
+    ).rich_transcription_postprocess
+    _install_fake_funasr(monkeypatch)
+
+    class AnnotatedAutoModel(FakeAutoModel):
+        def generate(self, *args: Any, **kwargs: Any) -> list[dict[str, str]]:
+            return [{"text": f"<|zh|>{rich_tag}<|Speech|><|woitn|>你好"}]
+
+    utils_module = ModuleType("funasr.utils")
+    postprocess_module = ModuleType("funasr.utils.postprocess_utils")
+    postprocess_module.rich_transcription_postprocess = real_postprocess  # type: ignore[attr-defined]
+    utils_module.postprocess_utils = postprocess_module  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "funasr.utils", utils_module)
+    monkeypatch.setitem(sys.modules, "funasr.utils.postprocess_utils", postprocess_module)
+    module = sys.modules["funasr"]
+    module.AutoModel = AnnotatedAutoModel  # type: ignore[attr-defined]
+    transcriber = FunASRTranscriber(model_id="m", device="cpu", language="auto")
+    transcriber.load()
+
+    assert transcriber.transcribe(tmp_path / "utterance.wav") == "你好"
 
 
 def test_funasr_transcriber_treats_nospeech_as_empty(
