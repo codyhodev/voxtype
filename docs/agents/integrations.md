@@ -50,5 +50,6 @@
 
 ## `pw-record`
 
-- 录音器在 `src/voxtype/recorder.py` 中以 `pw-record` 输出 16kHz、单声道、16 位 WAV；停止录音通过结束子进程完成，录音文件由 `DictationService` 在会话结束或失败后清理。
+- 录音器在 `src/voxtype/recorder.py` 中以 `pw-record` 输出 16kHz、单声道、16 位 WAV；停止录音通过向子进程发送 `SIGINT` 完成，录音文件由 `DictationService` 在会话结束或失败后清理。
+- 真实 `pw-record` 会在启动时把输出文件名打印到 stderr，捕获 `SIGINT`/`SIGTERM` 后以退出码 1 结束；因此只有在本进程主动中断、退出码为 1 且 stderr 只有该文件名（或为空）时才算正常停止，进程提前失败或 stderr 附带错误信息仍按录音失败处理，见 `tests/test_recorder.py`。
 - 录音过短、静音与空转写都静默回到空闲态且不修改剪贴板；相关契约与状态机测试分别在 `tests/test_recorder.py` 与 `tests/test_dictation.py`。

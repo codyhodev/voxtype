@@ -7,7 +7,9 @@ import pytest
 from voxtype.recorder import PwRecordRecorder
 
 
-def _install_fake_pw_record(tmp_path: Path, *, exit_code: int = 0) -> Path:
+def _install_fake_pw_record(
+    tmp_path: Path, *, exit_code: int = 0, interrupt_exit_code: int = 0
+) -> Path:
     log_path = tmp_path / "pw-record.log"
     script = tmp_path / "pw-record"
     script.write_text(
@@ -29,6 +31,8 @@ def _install_fake_pw_record(tmp_path: Path, *, exit_code: int = 0) -> Path:
                 "    sys.stderr.write('pw-record failed\\n')",
                 f"    sys.exit({exit_code})",
                 "path = args[-1]",
+                f"if {interrupt_exit_code} != 0:",
+                "    sys.stderr.write(path + '\\n')",
                 "duration = float(os.environ.get('FAKE_PW_DURATION', '1.0'))",
                 "amplitude = int(os.environ.get('FAKE_PW_AMPLITUDE', '1000'))",
                 "rate = 16000",
@@ -40,6 +44,8 @@ def _install_fake_pw_record(tmp_path: Path, *, exit_code: int = 0) -> Path:
                 "    wav.writeframes(sample * int(rate * duration))",
                 "while not stop:",
                 "    time.sleep(0.01)",
+                f"if {interrupt_exit_code} != 0:",
+                f"    sys.exit({interrupt_exit_code})",
                 "",
             ]
         ),
@@ -57,8 +63,16 @@ def _wait_for_log(log_path: Path) -> None:
     raise AssertionError("假 pw-record 未启动")
 
 
-def _configure_fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, exit_code: int = 0) -> Path:
-    log_path = _install_fake_pw_record(tmp_path, exit_code=exit_code)
+def _configure_fake(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    exit_code: int = 0,
+    interrupt_exit_code: int = 0,
+) -> Path:
+    log_path = _install_fake_pw_record(
+        tmp_path, exit_code=exit_code, interrupt_exit_code=interrupt_exit_code
+    )
     monkeypatch.setenv("PATH", f"{tmp_path}:{Path('/usr/bin')}:{Path('/bin')}")
     monkeypatch.setenv("FAKE_PW_LOG", str(log_path))
     return log_path
@@ -141,6 +155,22 @@ def test_pw_record_reports_duration(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     utterance = recorder.stop()
 
     assert utterance.duration_seconds == pytest.approx(0.1, abs=0.02)
+
+
+def test_pw_record_stop_accepts_nonzero_exit_after_interrupt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    log_path = _configure_fake(tmp_path, monkeypatch, interrupt_exit_code=1)
+    temp_dir = tmp_path / "audio"
+    temp_dir.mkdir()
+    recorder = PwRecordRecorder(audio_target="auto", temp_dir=temp_dir)
+
+    recorder.start()
+    _wait_for_log(log_path)
+    utterance = recorder.stop()
+
+    assert utterance.duration_seconds == pytest.approx(1.0, abs=0.02)
+    assert not utterance.is_silent
 
 
 def test_pw_record_cancel_stops_process_and_removes_temp_file(

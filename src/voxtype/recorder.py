@@ -47,8 +47,13 @@ class PwRecordRecorder:
         self._process = None
         self._audio_path = None
         try:
-            stderr = self._finish_process(process, interrupt=True)
-            if process.returncode not in (0, -signal.SIGINT, -signal.SIGTERM):
+            stderr, interrupted = self._finish_process(process, interrupt=True)
+            if not _exited_cleanly(
+                process.returncode,
+                interrupted=interrupted,
+                stderr=stderr,
+                audio_path=audio_path,
+            ):
                 detail = stderr.strip() or f"退出码 {process.returncode}"
                 raise RuntimeError(f"pw-record 录音失败：{detail}")
             return self._analyze_audio(audio_path)
@@ -81,8 +86,11 @@ class PwRecordRecorder:
         command.append(str(audio_path))
         return command
 
-    def _finish_process(self, process: subprocess.Popen[str], *, interrupt: bool) -> str:
-        if process.poll() is None:
+    def _finish_process(
+        self, process: subprocess.Popen[str], *, interrupt: bool
+    ) -> tuple[str, bool]:
+        interrupted = process.poll() is None
+        if interrupted:
             if interrupt:
                 process.send_signal(signal.SIGINT)
             else:
@@ -93,7 +101,7 @@ class PwRecordRecorder:
         except subprocess.TimeoutExpired:
             process.kill()
             _, stderr = process.communicate()
-        return stderr or ""
+        return stderr or "", interrupted
 
     def _analyze_audio(self, audio_path: Path) -> Utterance:
         try:
@@ -110,6 +118,24 @@ class PwRecordRecorder:
             duration_seconds=duration,
             is_silent=_is_silent(frames, sample_width),
         )
+
+
+def _exited_cleanly(
+    returncode: int | None,
+    *,
+    interrupted: bool,
+    stderr: str,
+    audio_path: Path,
+) -> bool:
+    if returncode == 0:
+        return True
+    if returncode not in (-signal.SIGINT, -signal.SIGTERM) and not (
+        interrupted and returncode == 1
+    ):
+        return False
+    # pw-record 捕获 SIGINT/SIGTERM 后会以退出码 1 结束，并把输出文件名打印到 stderr；
+    # 真正失败时 stderr 还会附带错误信息，不能当作正常停止。
+    return stderr.strip() in ("", str(audio_path))
 
 
 def _is_silent(frames: bytes, sample_width: int) -> bool:
