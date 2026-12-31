@@ -326,14 +326,7 @@ class TrayMenu(ServiceInterface):
             )
         return properties[name]
 
-    @method()  # type: ignore[untyped-decorator]
-    def Event(
-        self,
-        item_id: "i",  # type: ignore[name-defined]  # noqa: F821
-        event_id: "s",  # type: ignore[name-defined]  # noqa: F821
-        data: "v",  # type: ignore[name-defined]  # noqa: F821
-        timestamp: "u",  # type: ignore[name-defined]  # noqa: F821
-    ) -> None:
+    def _handle_event(self, item_id: int, event_id: str) -> None:
         if event_id != "clicked":
             return
         callback: Callable[[], None] | None = None
@@ -347,6 +340,25 @@ class TrayMenu(ServiceInterface):
             callback()
         except Exception:
             logger.exception("执行托盘菜单动作失败")
+
+    @method()  # type: ignore[untyped-decorator]
+    def Event(
+        self,
+        item_id: "i",  # type: ignore[name-defined]  # noqa: F821
+        event_id: "s",  # type: ignore[name-defined]  # noqa: F821
+        data: "v",  # type: ignore[name-defined]  # noqa: F821
+        timestamp: "u",  # type: ignore[name-defined]  # noqa: F821
+    ) -> None:
+        self._handle_event(item_id, event_id)
+
+    @method()  # type: ignore[untyped-decorator]
+    def EventGroup(
+        self,
+        events: "a(isvu)",  # type: ignore[valid-type]  # noqa: F821, F722
+    ) -> None:
+        for event in events:
+            item_id, event_id, _data, _timestamp = event
+            self._handle_event(item_id, event_id)
 
     @method()  # type: ignore[untyped-decorator]
     def AboutToShow(

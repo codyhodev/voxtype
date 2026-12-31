@@ -163,9 +163,9 @@ async def _click_menu_item(bus: MessageBus, destination: str, label: str) -> Non
                     destination=destination,
                     path=SNI_MENU_PATH,
                     interface=DBUS_MENU_INTERFACE,
-                    member="Event",
-                    signature="isvu",
-                    body=[child_layout[0], "clicked", Variant("s", ""), 0],
+                    member="EventGroup",
+                    signature="a(isvu)",
+                    body=[[[child_layout[0], "clicked", Variant("i", 0), 0]]],
                 )
             )
             assert event_reply is not None
