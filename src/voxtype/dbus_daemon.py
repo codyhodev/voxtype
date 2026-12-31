@@ -136,6 +136,10 @@ async def run_daemon(
             await service.quit()
         except Exception:
             logger.exception("关闭听写服务失败")
+        try:
+            await bus.release_name(DBUS_SERVICE_NAME)
+        except Exception:
+            logger.debug("释放 daemon D-Bus 服务名失败", exc_info=True)
         bus.disconnect()  # type: ignore[no-untyped-call]
     return restart_requested
 

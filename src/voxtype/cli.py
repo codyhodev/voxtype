@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import os
 import sys
 from collections.abc import Callable, Sequence
 from functools import partial
@@ -20,6 +21,7 @@ RecorderFactory = Callable[[Config], Recorder]
 TranscriberFactory = Callable[[Config], Transcriber]
 ToggleClient = Callable[[], None]
 DaemonRunner = Callable[[DictationService], int]
+ProcessRestarter = Callable[[], None]
 
 
 def _default_recorder_factory(config: Config) -> Recorder:
@@ -38,14 +40,24 @@ def _default_toggle_client() -> None:
     asyncio.run(send_toggle())
 
 
-def _default_daemon_runner(service: DictationService, *, ui_language: str = "zh") -> int:
+def _default_process_restarter() -> None:
+    os.execv(sys.executable, [sys.executable, *sys.argv])
+
+
+def _default_daemon_runner(
+    service: DictationService,
+    *,
+    ui_language: str = "zh",
+    process_restarter: ProcessRestarter | None = None,
+) -> int:
+    restarter = process_restarter or _default_process_restarter
     try:
-        while True:
-            restart_requested = asyncio.run(run_daemon(service, ui_language=ui_language))
-            if not restart_requested:
-                return 0
+        restart_requested = asyncio.run(run_daemon(service, ui_language=ui_language))
     except KeyboardInterrupt:
         return 0
+    if restart_requested:
+        restarter()
+    return 0
 
 
 def build_parser(
@@ -59,6 +71,7 @@ def build_parser(
     notifier: Notifier | None = None,
     daemon_runner: DaemonRunner | None = None,
     toggle_client: ToggleClient | None = None,
+    process_restarter: ProcessRestarter | None = None,
 ) -> argparse.ArgumentParser:
     checker = dependency_checker or SystemDependencyChecker()
     store = model_store or ModelScopeModelStore()
@@ -90,6 +103,7 @@ def build_parser(
             paster=paster,
             notifier=notifier,
             daemon_runner=daemon_runner,
+            process_restarter=process_restarter,
         )
     )
 
@@ -140,6 +154,7 @@ def _handle_daemon(
     paster: Paster,
     notifier: Notifier,
     daemon_runner: DaemonRunner | None,
+    process_restarter: ProcessRestarter | None,
 ) -> int:
     try:
         config = load_config()
@@ -175,7 +190,11 @@ def _handle_daemon(
     )
     if daemon_runner is not None:
         return daemon_runner(service)
-    return _default_daemon_runner(service, ui_language=config.ui_language)
+    return _default_daemon_runner(
+        service,
+        ui_language=config.ui_language,
+        process_restarter=process_restarter,
+    )
 
 
 def _handle_toggle(
@@ -203,6 +222,7 @@ def main(
     notifier: Notifier | None = None,
     daemon_runner: DaemonRunner | None = None,
     toggle_client: ToggleClient | None = None,
+    process_restarter: ProcessRestarter | None = None,
 ) -> int:
     parser = build_parser(
         dependency_checker=dependency_checker,
@@ -214,6 +234,7 @@ def main(
         notifier=notifier,
         daemon_runner=daemon_runner,
         toggle_client=toggle_client,
+        process_restarter=process_restarter,
     )
     args = parser.parse_args(argv)
     handler = cast(Callable[[argparse.Namespace], int], args.handler)

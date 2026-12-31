@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
@@ -50,6 +51,34 @@ class Clipboard(Protocol):
 
 
 StateListener = Callable[[DictationState], None]
+
+
+async def _transcribe_in_daemon_thread(transcriber: Transcriber, audio_path: Path) -> str:
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[str] = loop.create_future()
+
+    def complete(result: str | None, error: BaseException | None) -> None:
+        if future.done():
+            return
+        if error is not None:
+            future.set_exception(error)
+        else:
+            future.set_result(result or "")
+
+    def worker() -> None:
+        result: str | None = None
+        error: BaseException | None = None
+        try:
+            result = transcriber.transcribe(audio_path)
+        except BaseException as exc:
+            error = exc
+        try:
+            loop.call_soon_threadsafe(complete, result, error)
+        except RuntimeError:
+            pass
+
+    threading.Thread(target=worker, daemon=True, name="voxtype-transcribe").start()
+    return await future
 
 
 class DictationService:
@@ -166,7 +195,7 @@ class DictationService:
             if utterance.duration_seconds < MIN_UTTERANCE_DURATION_SECONDS or utterance.is_silent:
                 return
             try:
-                text = await asyncio.to_thread(self._transcriber.transcribe, utterance.audio_path)
+                text = await _transcribe_in_daemon_thread(self._transcriber, utterance.audio_path)
             except Exception as exc:
                 logger.exception("转写失败")
                 await self._fail_session(f"转写失败：{exc}", utterance)

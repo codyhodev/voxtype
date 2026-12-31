@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from pathlib import Path
 
 import pytest
@@ -445,6 +446,113 @@ def test_daemon_wires_notifications_config_into_session_failure(
 
     expected = ["转写失败：decode failed"] if notifications else []
     assert notifier.messages == expected
+
+
+def test_daemon_restart_invokes_injected_process_restart_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("ui_language: en\n", encoding="utf-8")
+    events: list[str] = []
+
+    async def fake_run_daemon(
+        service: DictationService,
+        *,
+        bus_address: str | None = None,
+        stop_event: asyncio.Event | None = None,
+        ui_language: str = "zh",
+    ) -> bool:
+        events.append(f"run:{ui_language}")
+        return True
+
+    monkeypatch.setattr("voxtype.cli.run_daemon", fake_run_daemon)
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=lambda config: FakeRecorder(),
+        transcriber_factory=lambda config: FakeDaemonTranscriber(events),
+        clipboard=FakeClipboard(),
+        notifier=FakeNotifier(),
+        process_restarter=lambda: events.append("restart"),
+    )
+
+    assert exit_code == 0
+    assert events == ["load", "run:en", "restart"]
+
+
+def test_daemon_restart_default_adapter_reexecs_current_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("model: iic/SenseVoiceSmall\n", encoding="utf-8")
+
+    async def fake_run_daemon(
+        service: DictationService,
+        *,
+        bus_address: str | None = None,
+        stop_event: asyncio.Event | None = None,
+        ui_language: str = "zh",
+    ) -> bool:
+        return True
+
+    exec_calls: list[tuple[str, list[str]]] = []
+
+    def fake_execv(path: str, args: list[str]) -> None:
+        exec_calls.append((path, args))
+
+    monkeypatch.setattr("voxtype.cli.run_daemon", fake_run_daemon)
+    monkeypatch.setattr("voxtype.cli.os.execv", fake_execv)
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=lambda config: FakeRecorder(),
+        transcriber_factory=lambda config: FakeDaemonTranscriber([]),
+        clipboard=FakeClipboard(),
+        notifier=FakeNotifier(),
+    )
+
+    assert exit_code == 0
+    assert exec_calls == [(sys.executable, [sys.executable, *sys.argv])]
+
+
+def test_daemon_quit_does_not_invoke_process_restart_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_home = tmp_path / "config"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    config_path = config_home / "voxtype" / "config.yaml"
+    config_path.parent.mkdir(parents=True)
+    config_path.write_text("model: iic/SenseVoiceSmall\n", encoding="utf-8")
+
+    async def fake_run_daemon(
+        service: DictationService,
+        *,
+        bus_address: str | None = None,
+        stop_event: asyncio.Event | None = None,
+        ui_language: str = "zh",
+    ) -> bool:
+        return False
+
+    restart_calls: list[str] = []
+    monkeypatch.setattr("voxtype.cli.run_daemon", fake_run_daemon)
+
+    exit_code = main(
+        ["daemon"],
+        recorder_factory=lambda config: FakeRecorder(),
+        transcriber_factory=lambda config: FakeDaemonTranscriber([]),
+        clipboard=FakeClipboard(),
+        notifier=FakeNotifier(),
+        process_restarter=lambda: restart_calls.append("restart"),
+    )
+
+    assert exit_code == 0
+    assert restart_calls == []
 
 
 def test_toggle_invokes_dbus_toggle_client() -> None:

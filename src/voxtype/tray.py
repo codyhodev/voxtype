@@ -382,6 +382,10 @@ class SniTray:
                     bus.unexport(path, interface)
                 except Exception:
                     logger.debug("注销 SNI 托盘对象失败", exc_info=True)
+            try:
+                await bus.release_name(self._item_service_name)
+            except Exception:
+                logger.debug("释放 SNI 托盘服务名失败", exc_info=True)
 
     def set_state(self, state: TrayState) -> None:
         self._item.set_state(state)

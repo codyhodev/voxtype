@@ -14,11 +14,15 @@ from dbus_next.message import Message
 from dbus_next.service import ServiceInterface, method
 from dbus_next.signature import Variant
 
-from voxtype.dbus_daemon import run_daemon, send_toggle
+from voxtype.cli import _default_daemon_runner
+from voxtype.dbus_daemon import DBUS_SERVICE_NAME, run_daemon, send_toggle
 from voxtype.dictation import DictationService, DictationState, Utterance
 from voxtype.paste import PasteShortcut
 from voxtype.tray import (
+    DBUS_INTERFACE,
     DBUS_MENU_INTERFACE,
+    DBUS_PATH,
+    DBUS_SERVICE,
     SNI_ITEM_INTERFACE,
     SNI_ITEM_PATH,
     SNI_MENU_PATH,
@@ -81,6 +85,7 @@ class _Recorder:
     def __init__(self, utterance: Utterance) -> None:
         self._utterance = utterance
         self.start_count = 0
+        self.cancel_count = 0
 
     def start(self) -> None:
         self.start_count += 1
@@ -89,7 +94,8 @@ class _Recorder:
         return self._utterance
 
     def cancel(self) -> None:
-        pass
+        self.cancel_count += 1
+        self._utterance.audio_path.unlink(missing_ok=True)
 
 
 class _Transcriber:
@@ -128,6 +134,54 @@ def _dictation_state(service: DictationService) -> DictationState:
     return service.state
 
 
+async def _name_has_owner(bus: MessageBus, name: str) -> bool:
+    reply = await bus.call(
+        Message(
+            destination=DBUS_SERVICE,
+            path=DBUS_PATH,
+            interface=DBUS_INTERFACE,
+            member="NameHasOwner",
+            signature="s",
+            body=[name],
+        )
+    )
+    assert reply is not None
+    assert reply.message_type is MessageType.METHOD_RETURN
+    return bool(reply.body[0])
+
+
+async def _click_menu_item(bus: MessageBus, destination: str, label: str) -> None:
+    layout_reply = await bus.call(
+        Message(
+            destination=destination,
+            path=SNI_MENU_PATH,
+            interface=DBUS_MENU_INTERFACE,
+            member="GetLayout",
+            signature="iias",
+            body=[0, -1, []],
+        )
+    )
+    assert layout_reply is not None
+    assert layout_reply.message_type is MessageType.METHOD_RETURN
+    for child in layout_reply.body[1][2]:
+        child_layout = child.value
+        if child_layout[1]["label"].value == label:
+            event_reply = await bus.call(
+                Message(
+                    destination=destination,
+                    path=SNI_MENU_PATH,
+                    interface=DBUS_MENU_INTERFACE,
+                    member="Event",
+                    signature="isvu",
+                    body=[child_layout[0], "clicked", Variant("s", ""), 0],
+                )
+            )
+            assert event_reply is not None
+            assert event_reply.message_type is MessageType.METHOD_RETURN
+            return
+    raise AssertionError(f"未找到菜单项：{label}")
+
+
 async def _get_all_item_properties(bus: MessageBus, destination: str) -> dict[str, object]:
     reply = await bus.call(
         Message(
@@ -163,6 +217,24 @@ def test_tray_registers_with_sni_host_on_private_session_bus(
             assert properties["Status"] == "Active"
             assert properties["Id"] == "voxtype"
             assert properties["Title"] == "voxtype"
+        finally:
+            await tray.stop()
+            bus.disconnect()  # type: ignore[no-untyped-call]
+
+    asyncio.run(scenario())
+
+
+def test_tray_stop_releases_item_service_name_while_bus_stays_connected(
+    session_bus_address: str,
+) -> None:
+    async def scenario() -> None:
+        bus = await MessageBus(bus_address=session_bus_address).connect()
+        tray = SniTray()
+        try:
+            await tray.start(bus)
+            assert await _name_has_owner(bus, tray.item_service_name)
+            await tray.stop()
+            assert not await _name_has_owner(bus, tray.item_service_name)
         finally:
             await tray.stop()
             bus.disconnect()  # type: ignore[no-untyped-call]
@@ -340,6 +412,193 @@ def test_daemon_without_sni_host_serves_toggle_and_registers_when_host_appears(
 
     assert service.toggle_count == 1
     assert service.quit_count == 1
+
+
+def test_tray_quit_cancels_active_recording_and_releases_dbus_names(
+    session_bus_address: str, tmp_path: Path
+) -> None:
+    utterance_path = tmp_path / "recording.wav"
+    utterance_path.write_bytes(b"RIFF")
+    recorder = _Recorder(Utterance(utterance_path, 1.0, False))
+    service = DictationService(recorder, _Transcriber(), _Clipboard(), _Paster())
+    watcher = FakeStatusNotifierWatcher()
+
+    async def scenario() -> None:
+        host_bus = await MessageBus(bus_address=session_bus_address).connect()
+        client_bus = await MessageBus(bus_address=session_bus_address).connect()
+        stop_event = asyncio.Event()
+        host_bus.export("/StatusNotifierWatcher", watcher)
+        await host_bus.request_name("org.kde.StatusNotifierWatcher")
+        daemon_task = asyncio.create_task(
+            run_daemon(service, bus_address=session_bus_address, stop_event=stop_event)
+        )
+        try:
+            await _wait_for(lambda: bool(watcher.items))
+            item_name = watcher.items[0]
+            await service.toggle()
+            assert _dictation_state(service) is DictationState.RECORDING
+
+            await _click_menu_item(client_bus, item_name, "退出")
+            restart_requested = await asyncio.wait_for(daemon_task, timeout=5)
+
+            assert restart_requested is False
+            assert _dictation_state(service) is DictationState.IDLE
+            assert recorder.cancel_count == 1
+            assert not utterance_path.exists()
+            assert not await _name_has_owner(client_bus, DBUS_SERVICE_NAME)
+            assert not await _name_has_owner(client_bus, item_name)
+        finally:
+            if not daemon_task.done():
+                daemon_task.cancel()
+                await asyncio.gather(daemon_task, return_exceptions=True)
+            client_bus.disconnect()  # type: ignore[no-untyped-call]
+            host_bus.disconnect()  # type: ignore[no-untyped-call]
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("state", ["idle", "recording", "transcribing", "pasting"])
+def test_tray_restart_cancels_active_dictation_and_releases_dbus_names(
+    session_bus_address: str, tmp_path: Path, state: str
+) -> None:
+    utterance_path = tmp_path / f"{state}.wav"
+    utterance_path.write_bytes(b"RIFF")
+    recorder = _Recorder(Utterance(utterance_path, 1.0, False))
+    transcriber = _Transcriber()
+    transcriber.release.set()
+    clipboard = _Clipboard()
+    paster = _Paster()
+    paster.release.set()
+    service = DictationService(recorder, transcriber, clipboard, paster)
+    watcher = FakeStatusNotifierWatcher()
+
+    async def scenario() -> None:
+        host_bus = await MessageBus(bus_address=session_bus_address).connect()
+        client_bus = await MessageBus(bus_address=session_bus_address).connect()
+        stop_event = asyncio.Event()
+        host_bus.export("/StatusNotifierWatcher", watcher)
+        await host_bus.request_name("org.kde.StatusNotifierWatcher")
+        daemon_task = asyncio.create_task(
+            run_daemon(service, bus_address=session_bus_address, stop_event=stop_event)
+        )
+        try:
+            await _wait_for(lambda: bool(watcher.items))
+            item_name = watcher.items[0]
+            await _prepare_dictation_state(
+                state,
+                service,
+                transcriber=transcriber,
+                paster=paster,
+            )
+
+            await _click_menu_item(client_bus, item_name, "重启")
+            if state == "pasting":
+                paster.release.set()
+            restart_requested = await asyncio.wait_for(daemon_task, timeout=5)
+
+            assert restart_requested is True
+            assert _dictation_state(service) is DictationState.IDLE
+            if state == "recording":
+                assert recorder.cancel_count == 1
+            if state != "idle":
+                assert not utterance_path.exists()
+            assert not await _name_has_owner(client_bus, DBUS_SERVICE_NAME)
+            assert not await _name_has_owner(client_bus, item_name)
+        finally:
+            transcriber.release.set()
+            paster.release.set()
+            if not daemon_task.done():
+                daemon_task.cancel()
+                await asyncio.gather(daemon_task, return_exceptions=True)
+            client_bus.disconnect()  # type: ignore[no-untyped-call]
+            host_bus.disconnect()  # type: ignore[no-untyped-call]
+
+    asyncio.run(scenario())
+
+
+async def _prepare_dictation_state(
+    state: str,
+    service: DictationService,
+    *,
+    transcriber: _Transcriber,
+    paster: _Paster,
+) -> None:
+    if state == "idle":
+        return
+    await service.toggle()
+    if state == "recording":
+        return
+    if state == "transcribing":
+        transcriber.release.clear()
+    else:
+        paster.release.clear()
+    await service.toggle()
+    if state == "transcribing":
+        await asyncio.to_thread(transcriber.started.wait, 5)
+        assert _dictation_state(service) is DictationState.TRANSCRIBING
+        return
+    await asyncio.to_thread(paster.started.wait, 5)
+    assert _dictation_state(service) is DictationState.PASTING
+
+
+def test_default_daemon_runner_restarts_process_without_waiting_for_blocked_transcription(
+    session_bus_address: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", session_bus_address)
+    utterance_path = tmp_path / "restart-transcribing.wav"
+    utterance_path.write_bytes(b"RIFF")
+    recorder = _Recorder(Utterance(utterance_path, 1.0, False))
+    transcriber = _Transcriber()
+    paster = _Paster()
+    paster.release.set()
+    service = DictationService(recorder, transcriber, _Clipboard(), paster)
+    watcher = FakeStatusNotifierWatcher()
+    restarted = threading.Event()
+    runner_results: list[int] = []
+    daemon_thread = threading.Thread(
+        target=lambda: runner_results.append(
+            _default_daemon_runner(
+                service,
+                ui_language="en",
+                process_restarter=restarted.set,
+            )
+        ),
+        daemon=True,
+    )
+
+    async def scenario() -> None:
+        host_bus = await MessageBus(bus_address=session_bus_address).connect()
+        client_bus = await MessageBus(bus_address=session_bus_address).connect()
+        host_bus.export("/StatusNotifierWatcher", watcher)
+        await host_bus.request_name("org.kde.StatusNotifierWatcher")
+        try:
+            daemon_thread.start()
+            await _wait_for(lambda: bool(watcher.items))
+            item_name = watcher.items[0]
+            await send_toggle(bus_address=session_bus_address)
+            await send_toggle(bus_address=session_bus_address)
+            await asyncio.to_thread(transcriber.started.wait, 5)
+            assert _dictation_state(service) is DictationState.TRANSCRIBING
+
+            await _click_menu_item(client_bus, item_name, "Restart")
+            did_restart = await asyncio.to_thread(restarted.wait, 3)
+
+            assert did_restart is True
+            assert not utterance_path.exists()
+            assert not await _name_has_owner(client_bus, DBUS_SERVICE_NAME)
+            assert not await _name_has_owner(client_bus, item_name)
+        finally:
+            transcriber.release.set()
+            paster.release.set()
+            daemon_thread.join(timeout=5)
+            client_bus.disconnect()  # type: ignore[no-untyped-call]
+            host_bus.disconnect()  # type: ignore[no-untyped-call]
+
+    asyncio.run(scenario())
+
+    assert runner_results == [0]
 
 
 @pytest.mark.parametrize(

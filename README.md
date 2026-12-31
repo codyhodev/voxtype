@@ -108,7 +108,9 @@ dbus-send --session --type=method_call \
 
 - 图标随**听写会话**状态切换：空闲、录音中、转写/粘贴中三态可区分。
 - 左键点击托盘图标不执行任何动作，不会触发**听写会话**。
-- 右键菜单只提供“退出”和“重启”，菜单文字由 `ui_language` 决定。
+- 右键菜单只提供“退出”和“重启”，菜单文字由 `ui_language` 决定：`zh` 显示“退出”/“重启”，`en` 显示“Quit”/“Restart”；菜单不提供触发**听写会话**或修改配置的入口。
+- 选择“退出”：停止 daemon，取消当前**听写会话**并丢弃**语音片段**，清理临时音频与子进程，释放 D-Bus 服务名与 SNI 注册后退出进程。
+- 选择“重启”：无论当前处于空闲、录音中、**转写**还是**粘贴中**，都会取消当前**听写会话**并丢弃**语音片段**，清理临时音频与子进程，释放 D-Bus 服务名与 SNI 注册，然后重新执行 daemon 进程，以重新加载配置与模型并重新注册 D-Bus 与 SNI。
 - 桌面不存在 `org.kde.StatusNotifierWatcher`（SNI host）时 daemon 仍正常运行；若 host 稍后出现，daemon 会自动补注册托盘。
 
 托盘依赖桌面环境提供 SNI host：
@@ -182,7 +184,7 @@ ui_language: zh
 | `language` | `auto` | 转写语言，`auto` 表示自动判断，也可固定为指定语言。 |
 | `audio_target` | `auto` | PipeWire 采集目标，`auto` 表示自动选择音频源。 |
 | `notifications` | `true` | 是否在模型加载、录音、**转写**或粘贴失败时通过 `org.freedesktop.Notifications` 发送桌面通知；设为 `false` 时抑制所有错误通知。空**语音片段**与空**转写文本**始终保持静默。 |
-| `ui_language` | `zh` | 托盘菜单语言，支持 `zh` 与 `en`。 |
+| `ui_language` | `zh` | 托盘右键菜单语言，支持 `zh`（“退出”/“重启”）与 `en`（“Quit”/“Restart”）。 |
 
 ## 错误通知
 
