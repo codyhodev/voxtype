@@ -329,9 +329,6 @@ class SniTray:
         on_quit: Callable[[], None] | None = None,
         on_restart: Callable[[], None] | None = None,
     ) -> None:
-        self._ui_language = ui_language
-        self._on_quit = on_quit
-        self._on_restart = on_restart
         self._item = StatusNotifierItem()
         quit_label, restart_label = _menu_labels(ui_language)
         self._menu = TrayMenu(
@@ -344,6 +341,7 @@ class SniTray:
         self._bus: MessageBus | None = None
         self._stopped = False
         self._watcher_watch_added = False
+        self._message_handler_added = False
         self._registration_tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -358,6 +356,7 @@ class SniTray:
         await bus.request_name(self._item_service_name)
         await self._watch_watcher_name()
         bus.add_message_handler(self._handle_bus_message)
+        self._message_handler_added = True
         await self._register()
 
     async def stop(self) -> None:
@@ -370,9 +369,11 @@ class SniTray:
         bus = self._bus
         self._bus = None
         if bus is not None:
-            if self._watcher_watch_added:
+            if self._message_handler_added:
                 bus.remove_message_handler(self._handle_bus_message)
-                self._watcher_watch_added = False
+                self._message_handler_added = False
+            if self._watcher_watch_added:
+                await self._unwatch_watcher_name(bus)
             for path, interface in (
                 (SNI_ITEM_PATH, self._item),
                 (SNI_MENU_PATH, self._menu),
@@ -385,15 +386,17 @@ class SniTray:
     def set_state(self, state: TrayState) -> None:
         self._item.set_state(state)
 
-    async def _watch_watcher_name(self) -> None:
-        bus = self._bus
-        if bus is None:
-            return
-        match_rule = (
+    def _watcher_match_rule(self) -> str:
+        return (
             f"type='signal',sender='{DBUS_SERVICE}',interface='{DBUS_INTERFACE}',"
             f"path='{DBUS_PATH}',member='NameOwnerChanged',"
             f"arg0='{SNI_WATCHER_SERVICE}'"
         )
+
+    async def _watch_watcher_name(self) -> None:
+        bus = self._bus
+        if bus is None:
+            return
         try:
             await bus.call(
                 Message(
@@ -402,13 +405,29 @@ class SniTray:
                     interface=DBUS_INTERFACE,
                     member="AddMatch",
                     signature="s",
-                    body=[match_rule],
+                    body=[self._watcher_match_rule()],
                 )
             )
         except Exception as exc:
             logger.debug("监听 SNI host 名称变化失败：%s", exc)
             return
         self._watcher_watch_added = True
+
+    async def _unwatch_watcher_name(self, bus: MessageBus) -> None:
+        self._watcher_watch_added = False
+        try:
+            await bus.call(
+                Message(
+                    destination=DBUS_SERVICE,
+                    path=DBUS_PATH,
+                    interface=DBUS_INTERFACE,
+                    member="RemoveMatch",
+                    signature="s",
+                    body=[self._watcher_match_rule()],
+                )
+            )
+        except Exception as exc:
+            logger.debug("取消监听 SNI host 名称变化失败：%s", exc)
 
     def _handle_bus_message(self, message: Message) -> None:
         if (

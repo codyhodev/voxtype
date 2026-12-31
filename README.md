@@ -121,7 +121,6 @@ dbus-send --session --type=method_call \
 
 除了 Python 与 `uv`，还需要准备以下系统组件：
 
-- **SNI host（可选）**：用于显示托盘图标；KDE 原生支持，GNOME 通常需要 AppIndicator/KStatusNotifierItem 扩展。缺少时 daemon 仍可正常使用。
 - **PipeWire**：提供 `pw-record`，用于录制语音片段。
 - **wl-clipboard**：提供 `wl-copy` 与 `wl-paste`，分别用于将**转写文本**写入 Wayland 剪贴板，以及确认新**转写文本**已成为剪贴板内容后再触发粘贴；缺少 `wl-paste` 时无法确认剪贴板就绪，粘贴会失败。
 - **ydotool**：提供 `ydotool` 与 `ydotoold`，用于在剪贴板就绪后模拟配置的**粘贴快捷键**（默认 `Ctrl+Shift+V`）。

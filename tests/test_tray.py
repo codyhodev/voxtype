@@ -14,7 +14,7 @@ from dbus_next.message import Message
 from dbus_next.service import ServiceInterface, method
 from dbus_next.signature import Variant
 
-from voxtype.dbus_daemon import run_daemon
+from voxtype.dbus_daemon import run_daemon, send_toggle
 from voxtype.dictation import DictationService, DictationState, Utterance
 from voxtype.paste import PasteShortcut
 from voxtype.tray import (
@@ -45,6 +45,18 @@ def session_bus_address() -> Iterator[str]:
     finally:
         process.terminate()
         process.wait(timeout=5)
+
+
+class _ToggleService:
+    def __init__(self) -> None:
+        self.toggle_count = 0
+        self.quit_count = 0
+
+    async def toggle(self) -> None:
+        self.toggle_count += 1
+
+    async def quit(self) -> None:
+        self.quit_count += 1
 
 
 class FakeStatusNotifierWatcher(ServiceInterface):
@@ -287,6 +299,47 @@ def test_tray_icon_and_click_behavior_follow_dictation_session(
             host_bus.disconnect()  # type: ignore[no-untyped-call]
 
     asyncio.run(scenario())
+
+
+def test_daemon_without_sni_host_serves_toggle_and_registers_when_host_appears(
+    session_bus_address: str,
+) -> None:
+    service = _ToggleService()
+    watcher = FakeStatusNotifierWatcher()
+
+    async def scenario() -> None:
+        host_bus = await MessageBus(bus_address=session_bus_address).connect()
+        stop_event = asyncio.Event()
+        daemon_task = asyncio.create_task(
+            run_daemon(service, bus_address=session_bus_address, stop_event=stop_event)
+        )
+        try:
+            for _ in range(50):
+                try:
+                    await send_toggle(bus_address=session_bus_address)
+                    break
+                except RuntimeError:
+                    await asyncio.sleep(0.02)
+            else:
+                raise AssertionError("daemon 未在 session bus 上注册")
+            await _wait_for(lambda: service.toggle_count == 1)
+
+            host_bus.export("/StatusNotifierWatcher", watcher)
+            await host_bus.request_name("org.kde.StatusNotifierWatcher")
+            await _wait_for(lambda: bool(watcher.items))
+
+            stop_event.set()
+            await asyncio.wait_for(daemon_task, timeout=5)
+        finally:
+            if not daemon_task.done():
+                daemon_task.cancel()
+                await asyncio.gather(daemon_task, return_exceptions=True)
+            host_bus.disconnect()  # type: ignore[no-untyped-call]
+
+    asyncio.run(scenario())
+
+    assert service.toggle_count == 1
+    assert service.quit_count == 1
 
 
 @pytest.mark.parametrize(
